@@ -2,9 +2,9 @@
 
 ![Parlance parrot][mascot]
 
-Read and write the language of coding agents. `pl` is a free, open-source CLI for macOS: rewrite a prompt in natural English, or translate and explain an agent's output with optional context and deeper explanations. Bring your own model provider and API key.
+Read and write the language of coding agents. `pl` is a free, open-source CLI for macOS: rewrite a prompt into natural wording in the language you write in, or translate and explain an agent's output in your own language, with optional context and deeper explanations. English and Chinese are only the defaults: set `target_language` and `native_language` (BCP 47 tags such as `de` or `ja`) to the languages you use. Bring your own model provider and API key.
 
-Parlance for Mac is a separate paid, proprietary app.
+Parlance for Mac is a separate paid, proprietary app on the same core: global shortcuts in any app, floating panels that paste the result back into the field you were typing in, and explanations of on-screen text you cannot select. See [parlance.work](https://parlance.work/en/).
 
 ## Install
 
