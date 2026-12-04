@@ -30,15 +30,19 @@ public struct ExplainSubject: Sendable, Equatable {
   public var context: ExplainContext?
   public var source: ExplainSource?
   public var inputRedaction: InputRedaction
+  /// The context is a conversation between a user and an agent, as read from an agent session.
+  /// The request is then laid out for that: see `ExplainPrompt.user(subject:)`.
+  public var conversation: Bool
 
   public init(
     input: String, context: ExplainContext? = nil, inputRedaction: InputRedaction,
-    source: ExplainSource? = nil
+    source: ExplainSource? = nil, conversation: Bool = false
   ) {
     self.input = input
     self.context = context
     self.source = source
     self.inputRedaction = inputRedaction
+    self.conversation = conversation
   }
 }
 
@@ -106,13 +110,17 @@ public struct PreparedSubject: Sendable, Equatable {
 
   public let input: String
   /// Actual redacted send windows, preserving which side of the selection they came from.
-  public let context: ExplainContext?
-  public let elsewhere: [String]
+  public private(set) var context: ExplainContext?
+  public private(set) var elsewhere: [String]
   public let source: ExplainSource?
+  /// See `ExplainSubject.conversation`.
+  public let conversation: Bool
   public internal(set) var attachment: PreparedAttachment?
-  public var pemRedacted: Bool { partsPEM || attachmentPEM }
-  /// Kept apart so that replacing or removing an attachment never leaves its PEM state behind.
-  private let partsPEM: Bool
+  public var pemRedacted: Bool { inputPEM || backgroundPEM || attachmentPEM }
+  /// Kept apart so that replacing the input or the attachment never leaves its PEM state behind:
+  /// the input's own, the background's (context windows, snippets, source), the attachment's.
+  private let inputPEM: Bool
+  private let backgroundPEM: Bool
   private var attachmentPEM = false
 
   public init(subject: ExplainSubject) {
@@ -120,7 +128,9 @@ public struct PreparedSubject: Sendable, Equatable {
       subject.inputRedaction == .redact
       ? Redactor.redact(subject.input) : Redacted(text: subject.input, pemRedacted: false)
     self.input = input.text
-    var pem = input.pemRedacted
+    conversation = subject.conversation
+    inputPEM = input.pemRedacted
+    var pem = false
     var margins: [(text: String, searchable: Range<Int>)] = []
     switch subject.context {
     case .around(let before, let after):
@@ -177,10 +187,13 @@ public struct PreparedSubject: Sendable, Equatable {
     } else {
       source = nil
     }
-    partsPEM = pem
+    backgroundPEM = pem
   }
 
-  private init(input: String, preserving subject: PreparedSubject, partsPEM: Bool) {
+  /// Copies everything prepared but the input, and the attachment only when `keepingAttachment`.
+  private init(
+    input: String, preserving subject: PreparedSubject, inputPEM: Bool, keepingAttachment: Bool
+  ) {
     self.input = input
     glossary = subject.glossary
     glossaryWarnings = subject.glossaryWarnings
@@ -188,14 +201,45 @@ public struct PreparedSubject: Sendable, Equatable {
     context = subject.context
     elsewhere = subject.elsewhere
     source = subject.source
-    self.partsPEM = partsPEM
+    conversation = subject.conversation
+    self.inputPEM = inputPEM
+    backgroundPEM = subject.backgroundPEM
+    if keepingAttachment {
+      attachment = subject.attachment
+      attachmentPEM = subject.attachmentPEM
+    }
+  }
+
+  /// Omits the conversation from the retry, keeping the prepared input and glossary. A conversation
+  /// subject's attachment is the session itself (lookup mode), so it goes too.
+  public func withoutConversation() -> PreparedSubject {
+    var copy = attaching(nil)
+    copy.context = nil
+    copy.elsewhere = []
+    return copy
   }
 
   /// Redacts the whole input and removes the attachment, preserving the prepared background.
   public func forDocument() -> PreparedSubject {
     let redacted = Redactor.redact(input)
     return PreparedSubject(
-      input: redacted.text, preserving: self, partsPEM: partsPEM || redacted.pemRedacted)
+      input: redacted.text, preserving: self, inputPEM: inputPEM || redacted.pemRedacted,
+      keepingAttachment: false)
+  }
+
+  /// The same subject with `input` in place of the input, sent as given, as a selection kept
+  /// unredacted is (screenshot explain's 「改字」, #401). The context windows, the source, the
+  /// attachment and their PEM state stay as prepared. The snippets elsewhere and an attachment's
+  /// matched lines stay as matched against the old input: the subject keeps no unredacted
+  /// margins or attachment text to match again, and a correction changes a few characters of
+  /// the same passage. The glossary is matched again against the new input on the next run.
+  public func correcting(_ input: String) -> PreparedSubject {
+    var copy = PreparedSubject(
+      input: input, preserving: self, inputPEM: false, keepingAttachment: true)
+    copy.glossary = []
+    copy.glossaryWarnings = []
+    copy.glossaryPrepared = false
+    return copy
   }
 
   /// A copy with only the attachment replaced (`nil` removes it). It is prepared from the saved

@@ -108,6 +108,8 @@ struct CodexSessionParser: SessionParsing {
       turn.complete =
         reply.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
       turn.reply = turn.complete ? reply : nil
+      turn.ended = !turn.complete
+      turn.completedAt = turn.complete ? SessionLines.date(record["timestamp"]) : nil
       turn.identity = turn.complete ? id : nil
       completed.append(turn)
       pending = nil

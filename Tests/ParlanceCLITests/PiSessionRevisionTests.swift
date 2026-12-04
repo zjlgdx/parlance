@@ -161,17 +161,18 @@ struct PiSessionWatchRevisionTests {
     delay.released.advance()
     try await fixture.handledCompletions.wait()
     #expect(fixture.scheduledRequests.count == 2)
-    if fixture.scheduledRequests.count == 2 { try await fixture.requestsFinished.wait(2) }
+    if fixture.scheduledRequests.count == 2 { try await fixture.handledCompletions.wait(2) }
     fixture.signal()
     #expect(await fixture.result(task) == 130)
     let last = fixture.provider.recordedRequests.last?.messages.last?.content
-    #expect(last?.hasPrefix("Input:\nprivate-reply-\(backlog ? 4 : 3)") == true)
+    #expect(last?.contains("Reply to digest:\nprivate-reply-\(backlog ? 4 : 3)") == true)
     let header = fixture.output.split(separator: "\n").last { $0.hasPrefix("── pi ·") }
-    #expect(header?.hasPrefix("── pi · turn \(backlog ? 3 : 2)") == true)
+    let time = SessionInput.time(Date(timeIntervalSince1970: 1_793_887_320))
+    #expect(header?.hasPrefix("── pi · \(time) ──") == true)
     if backlog {
-      #expect(fixture.error.contains("pl: skipped turns 2;"))
+      #expect(fixture.error.contains("pl: skipped 1 earlier replies;"))
     } else {
-      #expect(!fixture.error.contains("skipped turns"))
+      #expect(!fixture.error.contains("skipped "))
     }
   }
 
@@ -230,7 +231,7 @@ struct PiSessionWatchRevisionTests {
     #expect(await fixture.result(task) == 130)
     #expect(
       fixture.provider.recordedRequests.map {
-        $0.messages.last?.content.components(separatedBy: "\n\n").first
-      } == ["Input:\nOld B reply", "Input:\nNew answer"])
+        $0.messages.last?.content.components(separatedBy: "\n\n").last
+      } == ["Reply to digest:\nOld B reply", "Reply to digest:\nNew answer"])
   }
 }

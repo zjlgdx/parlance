@@ -6,6 +6,11 @@ import os
 
 @testable import ParlanceCLI
 
+/// #468: the line the translating quick request ends with, for an English or Chinese input.
+private let translates =
+  "\n\nWrite <translation> in Chinese, Simplified, the native language, unless the input is itself "
+  + "written in Chinese, Simplified; then write it in English."
+
 private let quickReply = """
   <translation>Translation.</translation><plain>Simple explanation.</plain><terms><term><word>pool</word><ipa>puːl</ipa><meaning>shared resources</meaning><here>connections</here></term><term><word>empty</word><meaning>none</meaning><here>no connections</here></term></terms>
   """
@@ -205,7 +210,7 @@ struct ExplainCommandTests {
       await harness.run(["explain", "sudo rm -rf /tmp/build", "--no-color"], outputTTY: tty) == 0)
     #expect(
       harness.output
-        == "Cleanup.\nPlain: Deletes files.\nCommand:\n- sudo: Raise privileges. [privilege]\n- rm -rf: Delete files. [writes, deletes]\n- /tmp/build: The target.\nTerms:\n"
+        == "Cleanup.\nPlain: Deletes files.\nCommand:\n- sudo: Raise privileges. [privilege]\n- rm -rf: Delete files. [writes, deletes]\n- /tmp/build: The target.\n"
     )
   }
 
@@ -312,7 +317,8 @@ struct ExplainCommandTests {
       #expect(harness.state.withLock { $0.reads } == reads)
       if let sent {
         #expect(
-          harness.provider.recordedRequests.first?.messages.last?.content == "Input:\n" + sent)
+          harness.provider.recordedRequests.first?.messages.last?.content
+            == "Input:\n" + sent + translates)
       } else {
         #expect(harness.provider.recordedRequests.isEmpty)
         #expect(harness.output.isEmpty)
@@ -389,7 +395,7 @@ struct ExplainCommandTests {
       let sent = try #require(harness.provider.recordedRequests.first?.messages.last?.content)
       #expect(
         sent == "Input:\ninput\n\nBackground context:\n" + String(repeating: "古", count: 2996)
-          + "tail")
+          + "tail" + translates)
       #expect(harness.state.withLock { $0.reads } == (source == "-" ? 1 : 0))
     }
     for prefix in [Data([0x80]), Data([0x80, 0x80]), Data([0x80, 0x80, 0x80])] {
@@ -398,7 +404,8 @@ struct ExplainCommandTests {
         await harness.run(
           ["explain", "x", "--context", "file"], context: prefix + Data("tail".utf8)) == 0)
       #expect(
-        harness.provider.recordedRequests.first?.messages.last?.content.hasSuffix("tail") == true)
+        harness.provider.recordedRequests.first?.messages.last?.content.hasSuffix(
+          "tail" + translates) == true)
     }
     for invalid in [
       Data([0x80, 0x80, 0x80, 0x80]), Data([0xFF]), Data([0x61, 0x80]), Data([0xE7, 0x95]),
@@ -428,7 +435,8 @@ struct ExplainCommandTests {
       await actualFile.run(["explain", "-", "--context", url.path], stdin: Data("input".utf8)) == 0)
     #expect(
       actualFile.provider.recordedRequests.first?.messages.last?.content
-        == "Input:\ninput\n\nBackground context:\n" + String(repeating: "界", count: 3000))
+        == "Input:\ninput\n\nBackground context:\n" + String(repeating: "界", count: 3000)
+        + translates)
   }
 
   @Test func stdinReadingStopsPastTheLimit() async throws {
@@ -477,13 +485,59 @@ struct ExplainCommandTests {
     #expect(requests.count == 4)
     for (index, section) in ["domain", "vocab", "domain"].enumerated() {
       #expect(requests[index + 1].messages.first?.content.contains("<\(section)>") == true)
-      #expect(requests[index + 1].messages.last == requests[0].messages.last)
+      // The deep layer does not translate and leaves out the quick request's last line (#468).
+      #expect(
+        (requests[index + 1].messages.last?.content ?? "") + translates
+          == requests[0].messages.last?.content)
     }
     let noTerms = ExplainHarness(scripts: [
       reply("<translation>T</translation><plain>P</plain><terms></terms>")
     ])
     #expect(await noTerms.run() == 0)
-    #expect(noTerms.output == "T\nPlain: P\nTerms:\n")
+    #expect(noTerms.output == "T\nPlain: P\n")
+  }
+
+  /// #441: Chinese and Japanese term lines use 「：」 and do not put 「; 」 after a full stop.
+  @Test func cjkTermLinesUseFullWidthSeparators() async throws {
+    func terms(_ cards: String) -> String {
+      "<translation>T</translation><plain>P</plain><terms>\(cards)</terms>"
+    }
+    for (native, cards, expected) in [
+      (
+        "zh-Hans",
+        "<term><word>sandbox</word><ipa>/ˈsændbɒks/</ipa><meaning>一种隔离的运行环境。</meaning>"
+          + "<here>这里指命令行工具运行的环境。</here></term>"
+          + "<term><word>pool</word><meaning>共享资源</meaning><here>连接</here></term>",
+        "- sandbox (/ˈsændbɒks/)：一种隔离的运行环境。这里指命令行工具运行的环境。\n- pool：共享资源；连接\n"
+      ),
+      (
+        "ja",
+        "<term><word>outbox</word><meaning>送信待ちのイベント。</meaning><here>ここでは再送用の表。</here></term>",
+        "- outbox：送信待ちのイベント。ここでは再送用の表。\n"
+      ),
+      (
+        "ja",
+        "<term><word>done</word><meaning>「処理が完了しました。」</meaning><here>ここでは成功を示す。</here></term>",
+        "- done：「処理が完了しました。」ここでは成功を示す。\n"
+      ),
+      (
+        "ko-Hani",
+        "<term><word>pool</word><meaning>共有</meaning><here>連結</here></term>",
+        "- pool: 共有; 連結\n"
+      ),
+      (
+        "en",
+        "<term><word>pool</word><ipa>puːl</ipa><meaning>shared resources.</meaning><here>connections</here></term>",
+        "- pool (puːl): shared resources.; connections\n"
+      ),
+    ] {
+      let harness = ExplainHarness(scripts: [reply(terms(cards))])
+      #expect(await harness.run(["explain", "input", "--native", native]) == 0)
+      #expect(harness.output == "T\nPlain: P\nTerms:\n" + expected, "\(native)")
+      let tty = ExplainHarness(scripts: [reply(terms(cards))])
+      #expect(await tty.run(["explain", "input", "--native", native], outputTTY: true) == 0)
+      #expect(tty.output.hasSuffix("Terms:\n" + expected), "\(native) TTY")
+    }
   }
 
   @Test func quickFailureNeverStartsDeep() async throws {
@@ -664,7 +718,7 @@ struct ExplainCommandTests {
         #expect(!harness.error.contains(pemNotice))
         #expect(
           harness.provider.recordedRequests.first?.messages.last?.content
-            == "Input:\n[REDACTED]\n\nBackground context:\n[REDACTED]")
+            == "Input:\n[REDACTED]\n\nBackground context:\n[REDACTED]" + translates)
       }
     }
   }
@@ -858,7 +912,8 @@ struct ExplainCommandTests {
       #expect(!harness.error.contains("\u{7}"))
       // Display-only C0 removal must not silently change the request.
       #expect(
-        harness.provider.recordedRequests.first?.messages.last?.content == "Input:\n x\u{7}\t\n")
+        harness.provider.recordedRequests.first?.messages.last?.content
+          == "Input:\n x\u{7}\t\n" + translates)
       if json {
         #expect(
           (try harness.object()["result"] as? [String: Any])?["translation"] as? String
@@ -899,6 +954,184 @@ struct ExplainCommandTests {
 }
 
 struct SessionCommandTests {
+  /// What closes the quick request for an English input and the default native language (#457).
+  static let closing =
+    "\n\nAnswer in Chinese, Simplified, the native language, except where the instructions ask "
+    + "for English."
+  /// The same for an input of one word, such as an identifier.
+  static let loneClosing =
+    "\n\nAnswer in Chinese, Simplified, the native language, except where the instructions ask "
+    + "for English; keep code and identifiers as written."
+
+  /// What --show-sent printed: stderr after the line that names the session, without the final
+  /// newline. Only for runs whose stderr has nothing else.
+  static func shown(_ error: String) -> String {
+    guard let newline = error.firstIndex(of: "\n"), error.hasSuffix("\n") else { return "" }
+    return String(error[error.index(after: newline)...].dropLast())
+  }
+
+  /// Lookup mode with the reply as TEXT is how the Claude Code mod calls pl; it also attaches the
+  /// session, which the retry drops with the conversation.
+  @Test(arguments: [false, true], [false, true])
+  func sessionTranslationCopyRetryJSONAndShowSent(copies: Bool, lookup: Bool) async throws {
+    let fixture = try SessionFixture()
+    defer { fixture.remove() }
+    let input = "Keep the reply unchanged."
+    try fixture.claude([
+      SessionFixture.user("Reply with exactly: " + input, id: "u1"),
+      SessionFixture.assistant(input, id: "a1"),
+    ])
+    let first = quickReply.replacingOccurrences(
+      of: "Translation.", with: copies ? input : "Translated.")
+    let harness = ExplainHarness(scripts: [reply(first), reply()])
+    #expect(
+      await harness.run(
+        ["explain", "--session", "claude", "--show-sent", "--json"]
+          + (lookup ? ["--", input] : []),
+        homeDirectory: fixture.home.path) == 0)
+    let sent = try #require(harness.provider.recordedRequests.first?.messages.last?.content)
+    #expect(sent.contains("<conversation>"))
+    #expect(sent.contains("Attached Claude Code session") == lookup)
+    let object = try harness.object()
+    #expect((object["timing"] as? [String: Any])?["strict_retry"] as? Bool == copies)
+    #expect(
+      (object["result"] as? [String: Any])?["translation"] as? String
+        == (copies ? "Translation." : "Translated."))
+    let requests = harness.provider.recordedRequests
+    try #require(requests.count == (copies ? 2 : 1))
+    let original = try #require(requests.first?.messages.last?.content)
+    var expected = original
+    if copies {
+      let retry = try #require(requests.last?.messages.last?.content)
+      #expect(!retry.contains("<conversation>") && !retry.contains("Attached"))
+      expected +=
+        "\npl: the translation repeated the input unchanged; retrying without the conversation.\n"
+        + retry
+    }
+    #expect(Self.shown(harness.error) == expected)
+  }
+
+  /// After a copy retry, the deep request carries the conversation again; --show-sent prints the
+  /// three messages in the order they were sent.
+  @Test func copyRetryShowSentPrintsTheDeepMessageWithTheConversation() async throws {
+    let fixture = try SessionFixture()
+    defer { fixture.remove() }
+    let input = "Keep the reply unchanged."
+    try fixture.claude([
+      SessionFixture.user("Reply with exactly: " + input, id: "u1"),
+      SessionFixture.assistant(input, id: "a1"),
+    ])
+    let harness = ExplainHarness(scripts: [
+      reply(quickReply.replacingOccurrences(of: "Translation.", with: input)), reply(),
+      reply("<domain>Background.</domain>"),
+    ])
+    #expect(
+      await harness.run(
+        ["explain", "--session", "claude", "--show-sent", "--native", "fr", "--deep", "domain"],
+        homeDirectory: fixture.home.path) == 0)
+    let sent = harness.provider.recordedRequests.compactMap { $0.messages.last?.content }
+    try #require(sent.count == 3)
+    #expect(sent[2].contains("<conversation>") && !sent[1].contains("<conversation>"))
+    #expect(
+      Self.shown(harness.error)
+        == sent[0]
+        + "\npl: the translation repeated the input unchanged; retrying without the conversation.\n"
+        + sent[1] + "\n" + sent[2])
+  }
+
+  // An ordinary selection's quick message ends with the translation line (#468) and the deep one
+  // does not, so --show-sent prints both.
+  @Test func showSentPrintsTheDeepMessageWithoutTheTranslationLine() async throws {
+    let harness = ExplainHarness(scripts: [reply(), reply("<domain>Background.</domain>")])
+    #expect(
+      await harness.run(["explain", "--show-sent", "--deep", "domain", "Retry with backoff."]) == 0)
+    let sent = harness.provider.recordedRequests.compactMap { $0.messages.last?.content }
+    try #require(sent.count == 2)
+    #expect(sent[0] == sent[1] + translates)
+    #expect(harness.error == sent[0] + "\n" + sent[1] + "\n")
+  }
+
+  @Test func copyRetrySeparatorFollowsVisibleOutput() {
+    let written = OSAllocatedUnfairLock(initialState: "")
+    let environment = CLIEnvironment(
+      variables: [:], stdinIsTTY: false, stdoutIsTTY: true, stderrIsTTY: false,
+      readStdin: { Data() }, stdout: { text in written.withLock { $0 += text } }, stderr: { _ in },
+      makeProvider: { _ in MockProvider(scripts: []) })
+    var output = ExplainOutput(environment: environment, json: false, noColor: true)
+    var emptyTerms = SectionStreamParser(schema: .explainQuick)
+    emptyTerms.feed("<terms></terms>")
+    output.render(emptyTerms.snapshot)
+    output.startNewBlock()
+    #expect(written.withLock { $0 } == "")
+
+    var plain = SectionStreamParser(schema: .explainQuick)
+    plain.feed("<plain>Visible.</plain>")
+    output.render(plain.snapshot)
+    output.startNewBlock()
+    output.render(plain.snapshot)
+    #expect(written.withLock { $0 } == "Plain: Visible.\n---\nPlain: Visible.\n")
+  }
+
+  @Test func sessionTranslationCopyRetryTTY() async throws {
+    let fixture = try SessionFixture()
+    defer { fixture.remove() }
+    let input = "Keep the reply unchanged."
+    try fixture.claude([
+      SessionFixture.user("Echo", id: "u1"),
+      SessionFixture.assistant(input, id: "a1"),
+    ])
+    let harness = ExplainHarness(scripts: [
+      reply("<translation>\(input)</translation><plain>Discard.</plain><terms></terms>"), reply(),
+    ])
+    #expect(
+      await harness.run(
+        ["explain", "--session", "claude", "--no-color"], outputTTY: true,
+        homeDirectory: fixture.home.path) == 0)
+    #expect(harness.output.hasPrefix("Translation.\nPlain: Simple explanation.\n"))
+    #expect(!harness.output.contains(input))
+    #expect(!harness.output.contains("---"))
+  }
+
+  /// --show-sent prints each message as sent, built with the settings in use (#457): the quick
+  /// one, then the deep one when it differs.
+  @Test func showSentPrintsTheMessagesAsSentForTheNativeLanguageInUse() async throws {
+    let fixture = try SessionFixture()
+    defer { fixture.remove() }
+    try fixture.claude([
+      SessionFixture.user("Earlier question.", id: "u1"),
+      SessionFixture.assistant("Last reply.", id: "a1"),
+    ])
+    for (native, closing) in [
+      (
+        "ko",
+        "\n\nAnswer in Korean, the native language, except where the instructions ask for English."
+      ),
+      // Written in the target's letters: the model judges the language, nothing closes the message.
+      ("fr", ""),
+    ] {
+      let harness = ExplainHarness(scripts: [reply(), reply("<domain>Background.</domain>")])
+      #expect(
+        await harness.run(
+          [
+            "explain", "--session", "claude", "--show-sent", "--native", native, "--deep", "domain",
+          ],
+          homeDirectory: fixture.home.path) == 0)
+      let requests = harness.provider.recordedRequests
+      #expect(requests.count == 2)
+      let quick = try #require(requests.first?.messages.last?.content)
+      let deep = try #require(requests.last?.messages.last?.content)
+      #expect(
+        quick == "<conversation>\nUser: Earlier question.\n</conversation>\n\n"
+          + "<input>\nLast reply.\n</input>" + closing, "\(native)")
+      // The deep request does not translate: it sends the message without the closing line.
+      #expect(
+        deep
+          == "<conversation>\nUser: Earlier question.\n</conversation>\n\n<input>\nLast reply.\n</input>",
+        "\(native)")
+      #expect(Self.shown(harness.error) == quick + (deep == quick ? "" : "\n" + deep), "\(native)")
+    }
+  }
+
   @Test func session264DefinitionBeyondTailAndNoMatch() async throws {
     for hasDefinition in [true, false] {
       let fixture = try SessionFixture()
@@ -958,10 +1191,13 @@ extension SessionCommandTests {
           readError: true, homeDirectory: fixture.home.path) == 0)
       #expect(harness.state.withLock { $0.reads } == 0)
       let sent = try #require(harness.provider.recordedRequests.first?.messages.last?.content)
+      // "-" has no English letter, so nothing states the direction.
       #expect(
         sent
-          == "Input:\n\(answer)\n\nBackground context:\nUser: Earlier question.\n\nAssistant: Earlier answer.\n\nUser: Current question."
-      )
+          == "<conversation>\nUser: Earlier question.\n\nAssistant: Earlier answer.\n\nUser: Current question.\n</conversation>\n\n<input>\n\(answer)\n</input>"
+          + (answer == "-" ? "" : Self.closing))
+      // --show-sent prints the message exactly as it is sent, with or without the closing line.
+      #expect(Self.shown(harness.error) == sent)
       #expect(!sent.contains("Pending"))
       #expect(!sent.contains("HIDDEN"))
       #expect(!sent.contains(fixture.home.path))
@@ -987,7 +1223,7 @@ extension SessionCommandTests {
       await harness.run(
         ["explain", "--session", "claude", "--show-sent"], homeDirectory: fixture.home.path) == 0)
     let sent = try #require(harness.provider.recordedRequests.first?.messages.last?.content)
-    #expect(sent == "Input:\nOnly reply.")
+    #expect(sent == "<input>\nOnly reply.\n</input>" + Self.closing)
   }
 
   @Test func sessionQueryStdinAndSameReplyContext() async throws {
@@ -1010,8 +1246,11 @@ extension SessionCommandTests {
       let sent = try #require(harness.provider.recordedRequests.first?.messages.last?.content)
       #expect(
         sent.contains(
-          "Background context:\nUser: Previous question.\n\nAssistant: Previous answer.\n\nUser: Current question.\n\nUser: Pending question.\n\nAttached Codex session:"
+          "<conversation>\nUser: Previous question.\n\nAssistant: Previous answer.\n\nUser: Current question.\n\nUser: Pending question.\n</conversation>\n\nAttached Codex session:"
         ))
+      // The conversation and the attached session come first; what is asked about is last.
+      #expect(sent.hasPrefix("<conversation>\n"))
+      #expect(sent.hasSuffix("\n\n<input>\nCurrent answer.\n</input>" + Self.closing))
       #expect(sent.contains("Assistant:  Current answer. "))
       #expect(sent.contains("User: Pending question."))
     }
@@ -1022,7 +1261,7 @@ extension SessionCommandTests {
     )
     #expect(
       query.provider.recordedRequests.first?.messages.last?.content.contains(
-        "User: Current question.\n\nAssistant:  Current answer. \n\nUser: Pending question.\n\nAttached"
+        "User: Current question.\n\nAssistant:  Current answer. \n\nUser: Pending question.\n</conversation>\n\nAttached"
       ) == true)
   }
 
@@ -1044,7 +1283,7 @@ extension SessionCommandTests {
           ["explain", "--session", "claude", "--show-sent"] + (query ? [fake] : []),
           homeDirectory: fixture.home.path) == 0)
       let sent = try #require(harness.provider.recordedRequests.first?.messages.last?.content)
-      #expect(sent.contains("Input:\n" + (query ? "[REDACTED]" : "Reply [REDACTED]")))
+      #expect(sent.contains("<input>\n" + (query ? "[REDACTED]" : "Reply [REDACTED]")))
       #expect(sent.contains("Question [REDACTED]"))
       #expect(sent.contains("Earlier [REDACTED]"))
       if query { #expect(sent.contains("Attached Claude Code session:")) }
@@ -1129,8 +1368,8 @@ extension SessionCommandTests {
         await harness.run(["explain", "--session", selector], homeDirectory: fixture.home.path) == 0
       )
       #expect(
-        harness.provider.recordedRequests.first?.messages.last?.content.hasPrefix(
-          "Input:\n" + answer) == true)
+        harness.provider.recordedRequests.first?.messages.last?.content.hasSuffix(
+          "<input>\n" + answer + "\n</input>" + Self.loneClosing) == true)
     }
     // A complete ID wins even if it is also a prefix of another ID.
     try fixture.claude([SessionFixture.assistant("Exact.", id: "a")], id: "abcdef00")
@@ -1139,7 +1378,8 @@ extension SessionCommandTests {
       await exact.run(
         ["explain", "--session", "claude:abcdef00"], homeDirectory: fixture.home.path) == 0)
     #expect(
-      exact.provider.recordedRequests.first?.messages.last?.content.hasPrefix("Input:\nExact.")
+      exact.provider.recordedRequests.first?.messages.last?.content.hasSuffix(
+        "<input>\nExact.\n</input>" + Self.loneClosing)
         == true)
     let elsewhere = ExplainHarness()
     #expect(
@@ -1165,10 +1405,12 @@ extension SessionCommandTests {
         homeDirectory: fixture.home.path) == 0)
     #expect(try harness.object()["status"] as? String == "ok")
     #expect(harness.provider.recordedRequests.count == 2)
-    #expect(
-      harness.provider.recordedRequests[0].messages.last
-        == harness.provider.recordedRequests[1].messages.last)
-    #expect(harness.error.components(separatedBy: "Input:\n").count == 2)
+    // The deep request sends the same message without the closing line: it does not translate.
+    // --show-sent prints both, in the order they are sent.
+    let quick = try #require(harness.provider.recordedRequests[0].messages.last?.content)
+    let deep = try #require(harness.provider.recordedRequests[1].messages.last?.content)
+    #expect(quick == deep + Self.loneClosing)
+    #expect(Self.shown(harness.error) == quick + "\n" + deep)
     for json in [false, true] {
       for (steps, expected) in [
         (reply(finish: .length), Int32(8)),
@@ -1287,7 +1529,7 @@ extension SessionCommandTests {
       await harness.run(
         ["explain", "--session", "claude", "short term"], homeDirectory: fixture.home.path) == 0)
     let sent = try #require(harness.provider.recordedRequests.first?.messages.last?.content)
-    #expect(sent == "Input:\nshort term")
+    #expect(sent == "<input>\nshort term\n</input>" + Self.closing)
     #expect(harness.error.contains(", prompts: 0)"))
   }
 
@@ -1304,7 +1546,7 @@ extension SessionCommandTests {
     #expect(
       await harness.run(["explain", "--session", "claude"], homeDirectory: fixture.home.path) == 0)
     let sent = try #require(harness.provider.recordedRequests.first?.messages.last?.content)
-    #expect(sent.hasPrefix("Input:\nReal reply.\n"))
+    #expect(sent.hasSuffix("\n\n<input>\nReal reply.\n</input>" + Self.closing))
   }
 
   @Test func cutContextLinesNeverReachRequestsAfterEscapeRemoval() async throws {
@@ -1371,8 +1613,8 @@ extension SessionCommandTests {
     let sent = try #require(harness.provider.recordedRequests.first?.messages.last?.content)
     #expect(
       sent
-        == "Input:\nCurrent answer\n\nBackground context:\nUser: Earlier question\n\nAssistant: Earlier answer\n\nUser: Current question"
-    )
+        == "<conversation>\nUser: Earlier question\n\nAssistant: Earlier answer\n\nUser: Current question\n</conversation>\n\n<input>\nCurrent answer\n</input>"
+        + Self.closing)
     #expect(harness.error.hasPrefix("pl: using pi session cccccccc (started "))
     #expect(harness.error.contains("prompts: 3)"))
     #expect(!sent.contains(fixture.home.path))
@@ -1549,7 +1791,7 @@ struct ExplainDocumentCommandTests {
         #expect(try harness.object()["mode"] as? String == "document")
         #expect(
           harness.provider.recordedRequests.first?.messages.last?.content
-            == "Input:\n" + String(repeating: "界", count: count))
+            == "<input>\n" + String(repeating: "界", count: count) + "\n</input>")
       } else {
         #expect(
           harness.error.contains(
@@ -1689,7 +1931,32 @@ struct ExplainDocumentCommandTests {
     output.render(parser.finish())
     #expect(
       captured.withLock { $0 }
-        == "Gist: Overview.\nDecisions:\n- Approve.\n## First\nOne.\n## Second\nTwo.\nTerms:\n")
+        == "Gist: Overview.\nDecisions:\n- Approve.\n## First\nOne.\n## Second\nTwo.\n")
+  }
+
+  /// #463: the terminal prints a section once, when it closes, so a reply whose term cards were
+  /// left open must stream the recovered cards, not one card holding both cards' fields.
+  @Test func termCardsLeftOpenPrintEveryCardOnce() {
+    let captured = OSAllocatedUnfairLock(initialState: "")
+    var environment = CLIEnvironment.current
+    environment.stdoutIsTTY = true
+    environment.stdout = { text in captured.withLock { $0 += text } }
+    var output = ExplainOutput(environment: environment, json: false, noColor: true)
+    var parser = SectionStreamParser(schema: .explainQuick)
+    let card = { (word: String) in
+      "<word>\(word)</word><meaning>m \(word)</meaning><here>h \(word)</here>"
+    }
+    let reply =
+      "<translation>t</translation><plain>p</plain>"
+      + "<terms><term>\(card("alpha"))<term>\(card("beta"))</term></terms>"
+    for start in stride(from: 0, to: reply.count, by: 9) {
+      parser.feed(String(reply.dropFirst(start).prefix(9)))
+      output.render(parser.snapshot)
+    }
+    output.finishOperation(parser.finish(), eligibility: .eligible)
+    #expect(
+      captured.withLock { $0 }
+        == "t\nPlain: p\nTerms:\n- alpha: m alpha; h alpha\n- beta: m beta; h beta\n")
   }
 
   @Test func repeatedSectionsShowOnlyTheFirstWhileStreaming() {

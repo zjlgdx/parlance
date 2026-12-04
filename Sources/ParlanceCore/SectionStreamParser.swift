@@ -39,6 +39,11 @@ public struct SectionSchema: Sendable, Equatable {
           minimum: 0, maximum: nil)
       ]),
   ])
+  public static let explainQuickPlain = SectionSchema(tags: [
+    Tag("source", nonEmpty: true), Tag("translation", minimum: 0), Tag("plain", nonEmpty: true),
+    explainQuick.tags[2],
+  ])
+  public static let explainTranslation = SectionSchema(tags: [Tag("translation", nonEmpty: true)])
   public static let explainCommand: SectionSchema = {
     var tags = explainQuick.tags
     tags.insert(
@@ -53,6 +58,20 @@ public struct SectionSchema: Sendable, Equatable {
         ]), at: 2)
     return SectionSchema(tags: tags)
   }()
+  public static let explainDigest = SectionSchema(tags: [
+    Tag("gist"), Tag("asks", children: [Tag("ask", minimum: 0, maximum: nil, nonEmpty: true)]),
+    Tag(
+      "terms",
+      children: [
+        Tag(
+          "term",
+          children: [
+            Tag("word", nonEmpty: true), Tag("meaning", nonEmpty: true),
+            Tag("here", nonEmpty: true),
+          ],
+          minimum: 0, maximum: nil)
+      ]),
+  ])
   public static let explainDocument = SectionSchema(tags: [
     Tag("gist", nonEmpty: true),
     Tag("decisions", children: [Tag("decision", minimum: 0, maximum: nil, nonEmpty: true)]),
@@ -101,6 +120,10 @@ public struct SectionStreamParser: Sendable, Equatable {
     var text = ""
     var children: [SectionNode] = []
     var counts: [String: Int] = [:]
+    /// #467, recovering reading: the name of the last child closed here and whether text was
+    /// dropped since.
+    var lastClosed: String?
+    var droppedText = false
     var node: SectionNode {
       SectionNode(
         name: tag.name, text: text.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -115,8 +138,20 @@ public struct SectionStreamParser: Sendable, Equatable {
   private var pending = ""
   private var ended = false
   private var invalid = false
+  /// #467: a field was ended by a wrongly named closer (recovering reading).
+  private var recoveredField = false
+  /// #463: the recovering reading. The parser starts strict and switches, by reading `raw` again,
+  /// only once the strict reading is already malformed, so every result the strict reading accepts
+  /// is unchanged. The switch happens mid-stream when it can, so streamed sections come from the
+  /// reading that may end eligible (the terminal prints a closed section only once).
+  private let recovers: Bool
 
-  public init(schema: SectionSchema = .fix) { self.schema = schema }
+  public init(schema: SectionSchema = .fix) { self.init(schema: schema, recovers: false) }
+
+  private init(schema: SectionSchema, recovers: Bool) {
+    self.schema = schema
+    self.recovers = recovers
+  }
 
   public var snapshot: SectionsSnapshot {
     var nodes = roots
@@ -143,6 +178,7 @@ public struct SectionStreamParser: Sendable, Equatable {
     raw += chunk
     pending += chunk
     consume(final: false)
+    if invalid && !recovers { self = Self.recovering(schema, raw) }
   }
 
   @discardableResult
@@ -151,7 +187,17 @@ public struct SectionStreamParser: Sendable, Equatable {
     consume(final: true)
     invalid = invalid || !stack.isEmpty || !validCounts(counts, rules: schema.tags)
     ended = true
+    if invalid && !recovers {
+      var retry = Self.recovering(schema, raw)
+      if !retry.finish().isMalformed { self = retry }
+    }
     return snapshot
+  }
+
+  private static func recovering(_ schema: SectionSchema, _ raw: String) -> SectionStreamParser {
+    var parser = SectionStreamParser(schema: schema, recovers: true)
+    parser.feed(raw)
+    return parser
   }
 
   private func validCounts(_ counts: [String: Int], rules: [SectionSchema.Tag]) -> Bool {
@@ -161,19 +207,72 @@ public struct SectionStreamParser: Sendable, Equatable {
     }
   }
 
+  private enum TagMatch {
+    case none, partial
+    case full(Int)
+  }
+
+  /// Matches `prefix` + `>` at the start of `text`. An opening tag tolerates quotes and spaces
+  /// before `>` (#439: models sometimes write `<plain">` or `<plain >`). A closing tag stays
+  /// exact: a leaf that quotes `</plain">` in its prose must not end there (except for the fields
+  /// of repeated items in the recovering reading, see `wrongClose`). Known limit: prose
+  /// outside a section that quotes such an opener (`use <best"> below`) opens the section there.
+  private static func match(_ prefix: String, in text: String, tolerant: Bool) -> TagMatch {
+    var tail = text.unicodeScalars[...]
+    for scalar in prefix.unicodeScalars {
+      guard let next = tail.first else { return .partial }
+      guard next == scalar else { return .none }
+      tail = tail.dropFirst()
+    }
+    while tolerant, let next = tail.first, " \t\"'".unicodeScalars.contains(next) {
+      tail = tail.dropFirst()
+    }
+    guard let next = tail.first else { return .partial }
+    return next == ">" ? .full(text.unicodeScalars.count - tail.count + 1) : .none
+  }
+
   private mutating func consume(final: Bool) {
     while !pending.isEmpty {
       let rules = stack.last?.tag.children ?? schema.tags
-      let closing = stack.last.map { "</\($0.tag.name)>" }
-      if let closing, pending.unicodeScalars.starts(with: closing.unicodeScalars) {
-        pending.unicodeScalars.removeFirst(closing.unicodeScalars.count)
-        closeSection()
-        continue
+      var partial = false
+      if let frame = stack.last {
+        switch Self.match("</\(frame.tag.name)", in: pending, tolerant: false) {
+        case .full(let length):
+          pending.unicodeScalars.removeFirst(length)
+          closeSection()
+          continue
+        case .partial: partial = true
+        case .none: break
+        }
       }
-      if let rule = rules.first(where: {
-        pending.unicodeScalars.starts(with: "<\($0.name)>".unicodeScalars)
-      }) {
-        pending.unicodeScalars.removeFirst(rule.name.unicodeScalars.count + 2)
+      if recovers {
+        switch impliedClose() {
+        case .full:
+          closeSection()  // the tag stays pending and is read again in the parent
+          continue
+        case .partial: partial = true
+        case .none: break
+        }
+        switch wrongClose(final: final) {
+        case .full(let length):
+          pending.unicodeScalars.removeFirst(length)
+          recoveredField = recoveredField || stack.last?.tag.children.isEmpty == true
+          closeSection()
+          continue
+        case .partial: partial = true
+        case .none: break
+        }
+      }
+      var opened: (SectionSchema.Tag, Int)?
+      for rule in rules where opened == nil {
+        switch Self.match("<\(rule.name)", in: pending, tolerant: true) {
+        case .full(let length): opened = (rule, length)
+        case .partial: partial = true
+        case .none: break
+        }
+      }
+      if let (rule, length) = opened {
+        pending.unicodeScalars.removeFirst(length)
         if stack.isEmpty {
           counts[rule.name, default: 0] += 1
         } else {
@@ -182,28 +281,132 @@ public struct SectionStreamParser: Sendable, Equatable {
         stack.append(Frame(tag: rule))
         continue
       }
-      let tokens = rules.map { "<\($0.name)>" } + (closing.map { [$0] } ?? [])
-      if !final
-        && tokens.contains(where: { $0.unicodeScalars.starts(with: pending.unicodeScalars) })
-      {
-        return
-      }
+      if !final && partial { return }
       let scalar = pending.unicodeScalars.removeFirst()
       if let frame = stack.last, frame.tag.children.isEmpty {
         stack[stack.count - 1].text.unicodeScalars.append(scalar)
+      } else if recovers, !stack.isEmpty, !scalar.properties.isWhitespace {
+        // Text dropped inside a container. Once a field was ended by a wrong closer it may be the
+        // rest of that field, here or after its item closed (`<text>a</b><note>n</note></alt>
+        // b</text>`), so the reply is not accepted.
+        stack[stack.count - 1].droppedText = true
+        invalid = invalid || recoveredField
+      } else if recovers && stack.isEmpty && !scalar.properties.isWhitespace {
+        // Outside every section: in the recovering reading this may be the rest of a list that an
+        // implied close ended too early, so the reply is not accepted. (Every repeatable item's
+        // parent is a top-level section in the current schemas.)
+        invalid = true
       }
     }
+  }
+
+  /// #463, recovering reading only: models sometimes write repeated cards as if they nested
+  /// (`<term>…</here><term>…`) and leave out `</term>` or move every `</term>` to the end. Inside a
+  /// repeatable container (`term`, `part`, `alt`), the same tag's opener or the parent's closing tag
+  /// ends the open item, which then passes the usual required and non-empty checks. Leaves, whose
+  /// text may quote tags, and containers that appear once keep these rules (fields of repeated
+  /// items have their own, see `wrongClose`).
+  private func impliedClose() -> TagMatch {
+    guard let frame = stack.last, Self.isRepeatedItem(frame.tag) else { return .none }
+    let sibling = Self.match("<\(frame.tag.name)", in: pending, tolerant: true)
+    guard case .none = sibling, stack.count > 1 else { return sibling }
+    return Self.match("</\(stack[stack.count - 2].tag.name)", in: pending, tolerant: false)
+  }
+
+  /// #467, recovering reading only: models close a field with the wrong name (`<ipa>…</parameter>`,
+  /// `<meaning>…</here>`) or end a list with a second `</term>` instead of `</terms>`. A field of a
+  /// repeated item ends at any closing tag that the item's next field or its own closing tag
+  /// follows; a list ends at a repeated item's closing tag that ends the reply. The tag is dropped.
+  /// A wrong closer followed by text, or at the very end of a field, keeps the reply malformed.
+  private func wrongClose(final: Bool) -> TagMatch {
+    guard let frame = stack.last else { return .none }
+    let closer = Self.anyClosingTag(in: pending)
+    guard case .full(let name, let length) = closer else {
+      if case .partial = closer { return .partial }
+      return .none
+    }
+    let rest = pending.unicodeScalars.dropFirst(length).drop { $0.properties.isWhitespace }
+    if frame.tag.children.isEmpty {
+      // A closer whose opener the field already holds pairs with that quoted markup
+      // (`<does>d<efects>e</efects>`), not with the field.
+      guard stack.count > 1, case let item = stack[stack.count - 2].tag, Self.isRepeatedItem(item),
+        frame.text.range(
+          of: "<\\s*\(NSRegularExpression.escapedPattern(for: name))(?=[\\s\"'/>]|$)",
+          options: .regularExpression) == nil
+      else { return .none }
+      let next = String(rest)
+      var partial = rest.isEmpty
+      for match in item.children.map({ Self.match("<\($0.name)", in: next, tolerant: true) })
+        + [Self.match("</\(item.name)", in: next, tolerant: false)]
+      {
+        switch match {
+        case .full: return .full(length)
+        case .partial: partial = true
+        case .none: break
+        }
+      }
+      return partial && !final ? .partial : .none
+    }
+    guard !Self.isRepeatedItem(frame.tag), frame.lastClosed == name, !frame.droppedText,
+      frame.tag.children.contains(where: { $0.name == name && Self.isRepeatedItem($0) }),
+      rest.isEmpty
+    else { return .none }
+    return final ? .full(length) : .partial
+  }
+
+  private enum Closer {
+    case none, partial
+    case full(String, Int)
+  }
+
+  /// A closing tag with any name (no space, `<`, `>` or `/`) at the start of `text`.
+  private static func anyClosingTag(in text: String) -> Closer {
+    var tail = text.unicodeScalars[...]
+    for scalar in "</".unicodeScalars {
+      guard let next = tail.first else { return .partial }
+      guard next == scalar else { return .none }
+      tail = tail.dropFirst()
+    }
+    var name = ""
+    while let next = tail.first, !next.properties.isWhitespace,
+      !"<>/".unicodeScalars.contains(next)
+    {
+      name.unicodeScalars.append(next)
+      tail = tail.dropFirst()
+    }
+    guard let next = tail.first else { return .partial }
+    guard next == ">", !name.isEmpty else { return .none }
+    return .full(name, text.unicodeScalars.count - tail.count + 1)
+  }
+
+  private static func isRepeatedItem(_ tag: SectionSchema.Tag) -> Bool {
+    !tag.children.isEmpty && (tag.maximum.map { $0 > 1 } ?? true)
+  }
+
+  /// Recovering reading only: a field of a repeated item whose text holds that item's tags may have
+  /// swallowed the next item because its own closing tag is missing (`<here>h<term><word>b…`), so
+  /// the reply is not accepted.
+  private func swallowedStructure(_ leaf: Frame) -> Bool {
+    guard recovers, leaf.tag.children.isEmpty, let item = stack.last,
+      Self.isRepeatedItem(item.tag)
+    else { return false }
+    var names = [item.tag.name] + item.tag.children.map(\.name)
+    if stack.count > 1 { names.append(stack[stack.count - 2].tag.name) }
+    return names.contains { leaf.text.contains("<\($0)") || leaf.text.contains("</\($0)") }
   }
 
   private mutating func closeSection() {
     let frame = stack.removeLast()
     invalid = invalid || !validCounts(frame.counts, rules: frame.tag.children)
+    invalid = invalid || swallowedStructure(frame)
     var node = frame.node
     invalid = invalid || (frame.tag.nonEmpty && node.text.isEmpty)
     node.isClosed = true
     if stack.isEmpty {
       roots.append(node)
     } else {
+      stack[stack.count - 1].lastClosed = frame.tag.name
+      stack[stack.count - 1].droppedText = false
       let count = stack[stack.count - 1].counts[frame.tag.name, default: 0]
       if frame.tag.retainedLimit == nil || count <= frame.tag.retainedLimit! {
         stack[stack.count - 1].children.append(node)

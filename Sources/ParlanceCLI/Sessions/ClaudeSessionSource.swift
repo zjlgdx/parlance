@@ -72,14 +72,19 @@ struct ClaudeSessionParser: SessionParsing {
       endingMessage = nil
       texts.removeAll()
     } else {
+      if record["isApiErrorMessage"] as? Bool == true {
+        // The turn stopped on an error; a retry that produces a reply reopens it below.
+        pending?.ended = true
+        return
+      }
       guard message["model"] as? String != "<synthetic>",
-        record["isApiErrorMessage"] as? Bool != true,
         let id = message["id"] as? String,
         let blocks = message["content"] as? [[String: Any]]
       else { return }
       if pending == nil {
         pending = SessionTurn(index: completed.count + 1, prompt: nil, reply: nil, complete: false)
       }
+      pending?.ended = false
       let text = blocks.filter { $0["type"] as? String == "text" }
         .compactMap { $0["text"] as? String }.joined()
       // The end marker identifies which message owns the reply, including its earlier blocks.
@@ -87,6 +92,7 @@ struct ClaudeSessionParser: SessionParsing {
       let stop = message["stop_reason"] as? String
       if stop == "end_turn" || stop == "stop_sequence" {
         endingMessage = id
+        pending?.completedAt = SessionLines.date(record["timestamp"])
         pending?.identity = record["uuid"] as? String
       } else if endingMessage != id {
         // A later message without an end marker (a Stop hook continuation, a tool call) means
@@ -94,6 +100,7 @@ struct ClaudeSessionParser: SessionParsing {
         endingMessage = nil
         pending?.reply = nil
         pending?.complete = false
+        pending?.completedAt = nil
         pending?.identity = nil
       }
       if let endingMessage {

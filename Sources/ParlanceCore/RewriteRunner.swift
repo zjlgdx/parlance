@@ -110,7 +110,7 @@ public enum RewriteRunner {
           provider: provider, message: message,
           cancellation: cancellation, continuation: continuation)
         result.strictRetried = true
-        result.usage = combinedUsage(first.usage, result.usage)
+        result.usage = LLMUsage.combinedUsage(first.usage, result.usage)
         if result.bestEligibility != .eligible,
           result.bestEligibility != .incomplete(.error(.aborted)),
           first.bestEligibility == .eligible, let sections = first.sections
@@ -142,7 +142,8 @@ public enum RewriteRunner {
   ) async -> RewriteResult {
     // A back-translation into the language the versions are written in only repeats the best
     // version, so it is left out of every view when the two settings name one written language.
-    let gloss = !sameWrittenLanguage(settings.targetLanguage, settings.nativeLanguage)
+    let gloss = !LanguageCatalog.sameWrittenLanguage(
+      settings.targetLanguage, settings.nativeLanguage)
     let request = LLMRequest(
       messages: [
         LLMMessage(
@@ -188,14 +189,6 @@ public enum RewriteRunner {
     return result
   }
 
-  /// True when both tags name the same language in the same script: `en` and `en-GB`, but not
-  /// `zh-Hans` and `zh-Hant`.
-  private static func sameWrittenLanguage(_ a: String, _ b: String) -> Bool {
-    let (a, b) = (Locale.Language(identifier: a), Locale.Language(identifier: b))
-    guard let code = a.languageCode, code == b.languageCode else { return false }
-    return a.script == b.script
-  }
-
   private static func retainingAlternatives(_ snapshot: SectionsSnapshot) -> SectionsSnapshot {
     var snapshot = snapshot
     let limit = SectionSchema.fix.tags.first { $0.name == "alts" }!.children[0].retainedLimit!
@@ -229,8 +222,10 @@ public enum RewriteRunner {
     snapshot.rawText = protection.restore(snapshot.rawText)
     return snapshot
   }
+}
 
-  private static func combinedUsage(_ first: LLMUsage?, _ second: LLMUsage?) -> LLMUsage? {
+extension LLMUsage {
+  static func combinedUsage(_ first: LLMUsage?, _ second: LLMUsage?) -> LLMUsage? {
     guard let first else { return second }
     guard let second else { return first }
     let reasoning =

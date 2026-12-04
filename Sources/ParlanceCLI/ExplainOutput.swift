@@ -7,9 +7,17 @@ struct ExplainOutput {
   let color: Bool
   let mode: ExplainMode
   private var rendered = Set<[Int]>()
+  private var wroteSection = false
+  /// Digest progress: how many items of each group are on screen, and the group last written.
+  var digestWritten = [0, 0, 0]
+  var digestGroup: Int?
+  /// The reply is already in the reader's language: only its terms are worth showing.
+  var digestTermsOnly = false
   /// The prepared input sent; command parts and document fields use it when decoding entities.
   var input = ""
   var glossary: [GlossaryEntry] = []
+  /// The language term meanings are written in; Chinese and Japanese take full-width separators.
+  var nativeLanguage = "en"
 
   init(environment: CLIEnvironment, json: Bool, noColor: Bool, mode: ExplainMode = .quick) {
     self.environment = environment
@@ -21,14 +29,24 @@ struct ExplainOutput {
       && environment.variables["TERM"] != "dumb"
   }
 
-  mutating func startOperation() { rendered.removeAll() }
+  mutating func startOperation() {
+    rendered.removeAll()
+    wroteSection = false
+    digestWritten = [0, 0, 0]
+    digestGroup = nil
+  }
+
+  mutating func startNewBlock() {
+    if wroteSection { write("---", style: "2") }
+    startOperation()
+  }
 
   mutating func render(_ snapshot: SectionsSnapshot) {
-    guard environment.stdoutIsTTY && !json else { return }
+    guard mode != .digest && environment.stdoutIsTTY && !json else { return }
     guard mode == .document else {
       for (index, section) in snapshot.sections.enumerated()
       where section.isClosed && rendered.insert([index]).inserted {
-        writeSection(section, input: input)
+        if writeSection(section, input: input) { wroteSection = true }
       }
       return
     }
@@ -76,14 +94,33 @@ struct ExplainOutput {
     case "parts":
       for part in sections.parts { writeDocumentPart(part) }
     case "terms":
-      write("Terms:")
+      // An empty heading reads as output that was cut off.
+      if !sections.terms.isEmpty { write("Terms:") }
       for term in sections.terms {
-        let ipa = term.ipa ?? ""
-        write("- \(term.word)\(ipa.isEmpty ? "" : " (\(ipa))"): \(term.meaning); \(term.here)")
+        write(
+          termLine(word: term.word, ipa: term.ipa ?? "", meaning: term.meaning, here: term.here))
       }
     default: break
     }
     if name == "terms" { writeGlossary() }
+  }
+
+  /// `- word (ipa): meaning; here`. A Chinese or Japanese meaning takes 「：」, and 「；」 only when
+  /// the meaning does not already end a sentence (#441: 「。; 」 read as a typo).
+  private func termLine(word: String, ipa: String, meaning: String, here: String) -> String {
+    let head = "- \(word)\(ipa.isEmpty ? "" : " (\(ipa))")"
+    return head + termDescription(meaning: meaning, here: here)
+  }
+
+  func termDescription(meaning: String, here: String) -> String {
+    guard CJKPunctuation.isProse(meaning + here, in: nativeLanguage) else {
+      return ": \(meaning); \(here)"
+    }
+    // A quoted sentence (「…。」) ends at the mark inside the closing quotes.
+    let ended =
+      meaning.reversed().first { !"」』”’）)\"'".contains($0) }
+      .map { "。．！？!?.…".contains($0) } ?? false
+    return "：\(meaning)\(ended || here.isEmpty ? "" : "；")\(here)"
   }
 
   private func writeGlossary() {
@@ -94,7 +131,8 @@ struct ExplainOutput {
     }
   }
 
-  private func writeSection(_ section: SectionNode, input: String) {
+  @discardableResult
+  private func writeSection(_ section: SectionNode, input: String) -> Bool {
     switch section.name {
     case "translation": write(section.text, style: "1")
     case "plain": write("Plain: \(section.text)", style: "2")
@@ -105,23 +143,26 @@ struct ExplainOutput {
         write("- \(part.code): \(part.does)\(effects.isEmpty ? "" : " [\(effects)]")")
       }
     case "terms":
-      write("Terms:")
+      guard !section.children.isEmpty || !glossary.isEmpty else { return false }
+      if !section.children.isEmpty { write("Terms:") }
       for term in section.children {
         let value = { (name: String) in term.children.first { $0.name == name }?.text ?? "" }
-        let ipa = value("ipa")
         write(
-          "- \(value("word"))\(ipa.isEmpty ? "" : " (\(ipa))"): \(value("meaning")); \(value("here"))"
-        )
+          termLine(
+            word: value("word"), ipa: value("ipa"), meaning: value("meaning"), here: value("here")))
       }
     case "vocab": write("Vocab: \(section.text)")
     case "domain": write("Domain: \(section.text)")
-    default: break
+    default: return false
     }
     if section.name == "terms" { writeGlossary() }
+    return true
   }
 
   mutating func finishOperation(_ snapshot: SectionsSnapshot, eligibility: Eligibility) {
-    guard environment.stdoutIsTTY && !json, eligibility != .incomplete(.error(.aborted)) else {
+    guard mode != .digest && environment.stdoutIsTTY && !json,
+      eligibility != .incomplete(.error(.aborted))
+    else {
       return
     }
     if eligibility == .eligible {

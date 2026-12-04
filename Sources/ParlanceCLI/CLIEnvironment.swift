@@ -13,6 +13,8 @@ public struct CLIEnvironment: Sendable {
   public var stdout: @Sendable (String) -> Void
   public var stderr: @Sendable (String) -> Void
   public var interruptSource: CLIInterruptSource
+  /// Kill and hang-up requests, for the one command that must put the terminal back first.
+  public var terminationSource: CLIInterruptSource = .none
   public var requestClock: CLIRequestClock
   public var exitImmediately: @Sendable (Int32) -> Void
   public var currentDirectory: String
@@ -22,6 +24,12 @@ public struct CLIEnvironment: Sendable {
   public var sessionFileStatus: @Sendable (String) throws -> SessionFileStatus
   public var readSessionBytes: @Sendable (String, UInt64, Int) throws -> Data
   public var timeZone: TimeZone = .current
+  public var terminalColumns: @Sendable () -> Int? = { nil }
+  var watchColumns: Int {
+    let measured = terminalColumns().flatMap { $0 > 0 ? $0 : nil }
+    let fallback = variables["COLUMNS"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
+    return min(100, measured ?? fallback ?? 80)
+  }
   public var wallDate: @Sendable () -> Date
   public var glossaryStoreOverride: GlossaryStore?
   public var homeDirectory: String
@@ -103,7 +111,7 @@ public struct CLIEnvironment: Sendable {
   public static var current: CLIEnvironment {
     if let override { return override }
     let variables = ProcessInfo.processInfo.environment
-    return CLIEnvironment(
+    var environment = CLIEnvironment(
       variables: variables,
       stdinIsTTY: isatty(0) != 0, stdoutIsTTY: isatty(1) != 0, stderrIsTTY: isatty(2) != 0,
       readStdin: {
@@ -138,5 +146,11 @@ public struct CLIEnvironment: Sendable {
         }
         return data
       }, currentDirectory: FileManager.default.currentDirectoryPath, requestClock: .continuous)
+    environment.terminationSource = .termination
+    environment.terminalColumns = {
+      var size = winsize()
+      return ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 ? Int(size.ws_col) : nil
+    }
+    return environment
   }
 }

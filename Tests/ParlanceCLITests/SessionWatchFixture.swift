@@ -107,6 +107,8 @@ final class SessionWatchFixture: LLMProvider, Sendable {
   let calls = WatchCounter()
   let requestsFinished = WatchCounter()
   let newerNotices = WatchCounter()
+  /// Writes to stdout, so a test can wait for a part of a block instead of polling for it.
+  let outputs = WatchCounter()
   let diagnostics = WatchCounter()
   let delaysCancellation: Bool
   let provider: MockProvider
@@ -114,7 +116,11 @@ final class SessionWatchFixture: LLMProvider, Sendable {
   let path: String
   let date = Date(timeIntervalSince1970: 1_000_000)
 
-  static let response = [
+  static let response: [MockProvider.Step] = [
+    .event(.text("<gist>Digest.</gist><asks></asks><terms></terms>")), .event(.finished(.stop)),
+  ]
+
+  static let fullResponse = [
     MockProvider.Step.event(
       .text(
         "<translation>Translated.</translation><plain>Explanation.</plain><terms></terms>")),
@@ -254,11 +260,16 @@ final class SessionWatchFixture: LLMProvider, Sendable {
       variables: ["OPENAI_API_KEY": "fake-watch-key"], stdinIsTTY: true,
       stdoutIsTTY: tty, stderrIsTTY: false,
       readStdin: { preconditionFailure("watch must not read stdin") },
-      stdout: { text in self.state.withLock { $0.out += text } },
+      stdout: { text in
+        self.state.withLock { $0.out += text }
+        self.outputs.advance()
+      },
       stderr: { text in
         self.state.withLock { $0.err += text }
         if text.hasPrefix("pl: request=") { self.requestsFinished.advance() }
-        if text.hasPrefix("pl: a newer") { self.newerNotices.advance() }
+        if text.hasPrefix("pl: a newer") || text.hasPrefix("pl: following ") {
+          self.newerNotices.advance()
+        }
         if text.contains("interrupted the request") || text.contains("exceeds 20,000") {
           self.diagnostics.advance()
         }

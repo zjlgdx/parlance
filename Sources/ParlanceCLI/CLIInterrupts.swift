@@ -33,6 +33,33 @@ public struct CLIInterruptSource: Sendable {
   }
 }
 
+extension CLIInterruptSource {
+  /// Requests to end the process that `pl` does not otherwise handle: a kill, or the terminal
+  /// going away. The subscriber runs once, then the signal is delivered again with its default
+  /// action, so the process ends as it would have. A signal the parent had ignored stays ignored.
+  static let termination = Self { receive in
+    let address = { (handler: sig_t?) in handler.map { unsafeBitCast($0, to: Int.self) } }
+    var undo: [@Sendable () -> Void] = []
+    for number in [SIGTERM, SIGHUP] {
+      let previous = signal(number, SIG_IGN)
+      if address(previous) == address(SIG_IGN) { continue }
+      let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+      source.setEventHandler {
+        receive(1)
+        signal(number, SIG_DFL)
+        kill(getpid(), number)
+      }
+      source.activate()
+      undo.append {
+        source.cancel()
+        signal(number, previous)
+      }
+    }
+    let restore = undo
+    return { for step in restore { step() } }
+  }
+}
+
 /// One command owns the subscription. Sequential operations can replace the active token,
 /// but an interrupt permanently closes registration for that command.
 final class CLIInterruptHandler: Sendable {

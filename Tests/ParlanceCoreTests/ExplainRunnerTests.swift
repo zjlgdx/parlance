@@ -113,6 +113,11 @@ struct ExplainWindowTests {
       } else if fixture.kind == "tail" {
         sent += "\n\nBackground context:\n\(fixture.expectedBefore!)"
       }
+      if !ShellCommandDetector.isCommand(fixture.input) {
+        sent +=
+          "\n\nWrite <translation> in Chinese, Simplified, the native language, unless the input is "
+          + "itself written in Chinese, Simplified; then write it in English."
+      }
       #expect(provider.recordedRequests[0].messages.last == LLMMessage(role: .user, content: sent))
     }
   }
@@ -149,6 +154,29 @@ struct ExplainWindowTests {
 }
 
 struct ExplainRunnerTests {
+  /// #463: a reply whose term cards were left open is eligible, with every card, after a normal
+  /// stop; streamed in chunks like a provider would send it.
+  @Test func termCardsLeftOpenAreEligible() async throws {
+    let card = { (word: String) in
+      "<word>\(word)</word><meaning>m \(word)</meaning><here>h \(word)</here>"
+    }
+    for terms in [
+      "<terms><term>\(card("a"))<term>\(card("b"))</term></terms>",
+      "<terms><term>\(card("a"))<term>\(card("b"))</term></term></terms>",
+      "<terms><term>\(card("a"))<term>\(card("b"))</terms>",
+    ] {
+      let reply = "<translation>t</translation><plain>p</plain>" + terms
+      let chunks = stride(from: 0, to: reply.count, by: 7).map {
+        String(reply.dropFirst($0).prefix(7))
+      }
+      let steps = chunks.map { MockProvider.Step.event(.text($0)) } + [.event(.finished(.stop))]
+      let result = try await quickResult(provider: MockProvider(scripts: [steps]))
+      #expect(result.eligibility == .eligible, "\(terms)")
+      #expect(result.sections?.terms.map(\.word) == ["a", "b"], "\(terms)")
+      #expect(result.sections?.terms.map(\.here) == ["h a", "h b"], "\(terms)")
+    }
+  }
+
   @Test func preparedQuickPreservesBoundaryPlaceholderAndRequest() async throws {
     let before =
       "-----BEGIN PRIVATE KEY-----\nFAKE-TEST-ONLY\n-----END PRIVATE KEY-----"

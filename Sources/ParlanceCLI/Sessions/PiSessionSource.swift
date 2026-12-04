@@ -75,6 +75,7 @@ struct PiSessionParser: SessionParsing {
   private struct Entry: Sendable {
     let id: String
     let parent: String?
+    let completedAt: Date?
     let kind: Kind
   }
 
@@ -150,7 +151,13 @@ struct PiSessionParser: SessionParsing {
         kind = .edit(target: target, replacement: .content(Self.textBlocks(replacement["content"])))
       }
     }
-    entries[id] = Entry(id: id, parent: parent, kind: kind)
+    let completedAt: Date?
+    if case .assistant(_, "stop") = kind {
+      completedAt = SessionLines.date(record["timestamp"])
+    } else {
+      completedAt = nil
+    }
+    entries[id] = Entry(id: id, parent: parent, completedAt: completedAt, kind: kind)
     leaf = id
   }
 
@@ -206,6 +213,10 @@ struct PiSessionParser: SessionParsing {
         let last = turns.count - 1
         turns[last].reply = complete ? reply : nil
         turns[last].complete = complete
+        // These stops end the turn; a tool call, or a stop this reader does not know, leaves it open.
+        turns[last].ended =
+          !complete && ["stop", "error", "aborted", "length"].contains(stop ?? "")
+        turns[last].completedAt = complete ? entry.completedAt : nil
         turns[last].identity = complete ? entry.id : nil
       default: break
       }
