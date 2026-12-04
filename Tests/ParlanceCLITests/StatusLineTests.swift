@@ -252,6 +252,188 @@ struct StatusLineTests {
       harness.error.hasSuffix("pl: the provider reported a server error. HTTP 503. Try again.\n"))
   }
 
+  private func watchReporter(
+    _ environment: CLIEnvironment, color: Bool, animated: Bool = true, columns: Int = 80
+  ) -> RequestReporter {
+    RequestReporter(
+      environment: environment,
+      provider: ResolvedProvider(
+        preset: .openai, baseURL: ProviderPreset.openai.baseURL!,
+        model: ProviderPreset.openai.defaultModel!), verbose: false,
+      watch: WatchStatusStyle(color: color, animated: animated, columns: { columns }))
+  }
+
+  @Test func watchClearsStatusBeforeStdoutAndRedrawsAfterwards() {
+    let harness = StatusHarness()
+    var environment = harness.environment(MockProvider(scripts: []), tty: true)
+    environment.stdout = { text in harness.state.withLock { $0.writes.append(text) } }
+    let reporter = watchReporter(environment, color: false)
+    reporter.status(WatchStatus(text: "idle"))
+    reporter.wrapping(environment).stdout("block\n")
+    let drawn = "\r· idle\u{1B}[K"
+    #expect(harness.state.withLock { $0.writes } == [drawn, eraseLine, "block\n", drawn])
+  }
+
+  @Test func watchStatusIsDimWhenIdleAndCutToThePane() {
+    let harness = StatusHarness()
+    let environment = harness.environment(MockProvider(scripts: []), tty: true)
+    let reporter = watchReporter(environment, color: true, columns: 12)
+    reporter.status(WatchStatus(text: "watching Codex"))
+    #expect(harness.error == "\r\u{1B}[2m· watching…\u{1B}[0m\u{1B}[K")
+  }
+
+  @Test func activeWatchStatusMovesOnlyWithFramesAndOnlyWhenAnimated() {
+    for animated in [true, false] {
+      let harness = StatusHarness()
+      let frames = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+      var environment = harness.environment(MockProvider(scripts: []), tty: true)
+      environment.requestClock.animate = { frame in
+        frames.withLock { $0 = frame }
+        return { frames.withLock { $0 = nil } }
+      }
+      let reporter = watchReporter(environment, color: true, animated: animated)
+      let stop = reporter.startTicker()
+      #expect((frames.withLock { $0 } != nil) == animated)
+      reporter.status(WatchStatus(text: "Codex is working…", active: true))
+      // The band is over the fourth letter after three quarters of a second.
+      harness.clock.state.withLock { $0.now = .milliseconds(650) }
+      frames.withLock { $0 }?()
+      harness.clock.state.withLock { $0.now = .milliseconds(750) }
+      frames.withLock { $0 }?()
+      let writes = harness.state.withLock { $0.writes }
+      #expect(writes.count == (animated ? 3 : 1))
+      #expect(Set(writes).count == writes.count)
+      for write in writes {
+        #expect(TerminalText.stripEscapes(write) == "\r· Codex is working…")
+        #expect(write.hasSuffix("\u{1B}[0m\u{1B}[K"))
+      }
+      if !animated {
+        #expect(writes == ["\r\u{1B}[2m· \u{1B}[22mCodex is working…\u{1B}[0m\u{1B}[K"])
+      }
+      // An idle status never moves.
+      reporter.status(WatchStatus(text: "watching Codex"))
+      let before = harness.state.withLock { $0.writes.count }
+      frames.withLock { $0 }?()
+      #expect(harness.state.withLock { $0.writes.count } == before)
+      stop()
+      #expect(frames.withLock { $0 } == nil)
+    }
+  }
+
+  @Test func framesLeaveARetryCountdownAloneAndNothingIsDrawnAfterExitCleanup() {
+    let harness = StatusHarness()
+    let frames = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+    var environment = harness.environment(MockProvider(scripts: []), tty: true)
+    environment.requestClock.animate = { frame in
+      frames.withLock { $0 = frame }
+      return { frames.withLock { $0 = nil } }
+    }
+    let reporter = watchReporter(environment, color: true)
+    let stop = reporter.startTicker()
+    defer { stop() }
+    var count: Int { harness.state.withLock { $0.writes.count } }
+    reporter.begin(.digest)
+    #expect(TerminalText.stripEscapes(harness.error) == "\r· reading the reply…")
+    reporter.retry(after: .seconds(3), cause: .rateLimit)
+    #expect(harness.error.hasSuffix("\r\u{1B}[2m· retrying in 3s (rate limited)\u{1B}[0m\u{1B}[K"))
+    var before = count
+    frames.withLock { $0 }?()
+    frames.withLock { $0 }?()
+    #expect(count == before)
+    harness.clock.advance(1)
+    #expect(count == before + 1)
+    #expect(harness.error.hasSuffix("· retrying in 2s (rate limited)\u{1B}[0m\u{1B}[K"))
+    // After the immediate-exit cleanup neither a tick nor a frame draws again.
+    reporter.clearBeforeExit()
+    before = count
+    harness.clock.advance(1)
+    frames.withLock { $0 }?()
+    #expect(count == before)
+  }
+
+  @Test func readingStatusCountsTheWaitStaysUnderABlockAndGoesWithTheRequest() {
+    let harness = StatusHarness()
+    var environment = harness.environment(MockProvider(scripts: []), tty: true)
+    environment.stdout = { text in harness.state.withLock { $0.writes.append(text) } }
+    let reporter = watchReporter(environment, color: false)
+    let stop = reporter.startTicker()
+    defer { stop() }
+    var writes: [String] { harness.state.withLock { $0.writes } }
+    let reading = "\r· reading the reply…\u{1B}[K"
+    reporter.begin(.digest)
+    #expect(writes == [reading])
+    harness.clock.advance(1)
+    harness.clock.advance(1)
+    #expect(writes.last == "\r· reading the reply… 2s\u{1B}[K")
+    // The first text ends the count; the status then stays under whatever is written.
+    reporter.firstToken()
+    #expect(writes.last == reading)
+    reporter.wrapping(environment).stdout("gist\n")
+    #expect(Array(writes.suffix(3)) == [eraseLine, "gist\n", reading])
+    reporter.finish()
+    #expect(writes.last == eraseLine)
+    let finished = writes.count
+    harness.clock.advance(1)
+    reporter.wrapping(environment).stdout("next\n")
+    #expect(Array(writes.dropFirst(finished)) == ["next\n"])
+  }
+
+  @Test func withoutColourNoFramesAreRequested() {
+    let harness = StatusHarness()
+    let frames = OSAllocatedUnfairLock(initialState: 0)
+    var environment = harness.environment(MockProvider(scripts: []), tty: true)
+    environment.requestClock.animate = { _ in
+      frames.withLock { $0 += 1 }
+      return {}
+    }
+    let stop = watchReporter(environment, color: false, animated: true).startTicker()
+    stop()
+    #expect(frames.withLock { $0 } == 0)
+  }
+
+  @Test func onlyWatchOnATerminalHidesTheCursorAndItComesBackOnce() {
+    let harness = StatusHarness()
+    let reporter = watchReporter(
+      harness.environment(MockProvider(scripts: []), tty: true), color: false)
+    reporter.hideCursor()
+    reporter.hideCursor()
+    #expect(harness.error == "\u{1B}[?25l")
+    reporter.showCursor()
+    reporter.showCursor()
+    #expect(harness.error == "\u{1B}[?25l\u{1B}[?25h")
+    // The immediate-exit cleanup brings it back as well.
+    reporter.hideCursor()
+    reporter.clearBeforeExit()
+    #expect(harness.error.hasSuffix("\u{1B}[?25l\u{1B}[?25h"))
+
+    let piped = StatusHarness()
+    watchReporter(piped.environment(MockProvider(scripts: []), tty: false), color: false)
+      .hideCursor()
+    #expect(piped.error.isEmpty)
+    let other = StatusHarness()
+    RequestReporter(
+      environment: other.environment(MockProvider(scripts: []), tty: true),
+      provider: ResolvedProvider(
+        preset: .openai, baseURL: ProviderPreset.openai.baseURL!,
+        model: ProviderPreset.openai.defaultModel!), verbose: false
+    ).hideCursor()
+    #expect(other.error.isEmpty)
+  }
+
+  @Test func shimmerBandFollowsTheSweep() {
+    // Twenty characters on a padded track of forty: at 0.75 s the band is centred on index 5.
+    let levels = Shimmer.levels(count: 20, at: .milliseconds(750))
+    #expect(levels[5] == .bold && levels[3] == .bold && levels[7] == .bold)
+    #expect(levels[2] == .normal && levels[8] == .normal)
+    #expect(levels[1] == .dim && levels[9] == .dim && levels[19] == .dim)
+    // Before the band reaches the text, and after it has left, everything is dim.
+    #expect(Set(Shimmer.levels(count: 20, at: .zero)) == [.dim])
+    #expect(Set(Shimmer.levels(count: 20, at: .milliseconds(1950))) == [.dim])
+    #expect(Shimmer.levels(count: 20, at: .milliseconds(2750)) == levels)
+    #expect(
+      Shimmer.render("· abcd", lead: 2, at: .zero) == "\u{1B}[22m\u{1B}[2m· abcd\u{1B}[0m")
+  }
+
   @Test func statusSerializesNoticesAndStopsOnCompletion() {
     let harness = StatusHarness()
     let environment = harness.environment(MockProvider(scripts: []), tty: true)

@@ -95,7 +95,8 @@ struct SessionWatchRevisionTests {
       try await fixture.requestsFinished.wait(2)
       let input = change == "appended" ? "private-reply-2 appended text" : "new final reply"
       #expect(
-        fixture.provider.recordedRequests.last?.messages.last?.content.hasPrefix("Input:\n" + input)
+        fixture.provider.recordedRequests.last?.messages.last?.content.contains(
+          "Reply to digest:\n" + input)
           == true)
     }
     #expect(!fixture.error.contains("skipped"))
@@ -138,6 +139,7 @@ struct SessionWatchRevisionTests {
     try await fixture.subscribed.wait()
     for _ in 0..<10 { try await fixture.tick() }
     #expect(fixture.newerNotices.count == 0)
+    #expect(fixture.state.withLock { !$0.reads.contains { $0.0 == existingPath } })
     // Appearance, rather than a later start timestamp, is the notification boundary.
     let newPath = SessionWatchFixture.path(agent, id: "newly-created")
     let newData = try SessionWatchFixture.metadata(agent, id: "newly-created")
@@ -179,7 +181,7 @@ struct SessionWatchRevisionTests {
     #expect(fixture.state.withLock { $0.tokens.allSatisfy(\.isCancelled) })
     #expect(fixture.state.withLock { $0.tick == nil && $0.signal == nil })
     #expect(
-      String(fixture.error.dropFirst(before.count)) == RewriteDiagnostic.forError(.aborted).line)
+      String(fixture.error.dropFirst(before.count)) == "pl: stopped watching.\n")
   }
 
   @Test func longPartialLineAcrossManyChunks() throws {
@@ -262,7 +264,7 @@ extension SessionWatchRevisionTests {
       fixture.error.split(separator: "\n").first { $0.hasPrefix("pl: skipped") })
     #expect(
       line
-        == "pl: skipped turns 2; look up a phrase from them with pl explain --session codex:boundid \"<phrase>\"."
+        == "pl: skipped 1 earlier replies; look up a phrase from them with pl explain --session codex:boundid \"<phrase>\"."
     )
     #expect(!line.contains("private-"))
   }
@@ -349,7 +351,7 @@ extension SessionWatchRevisionTests {
     } else {
       try await fixture.requestsFinished.wait(2)
       let sent = try #require(fixture.provider.recordedRequests.last?.messages.last?.content)
-      #expect(sent.hasPrefix("Input:\nReplacement reply"))
+      #expect(sent.contains("Reply to digest:\nReplacement reply"))
       if change == "branch" {
         #expect(sent.contains("New branch question"))
         #expect(!sent.contains("private-question-2"))
@@ -374,14 +376,14 @@ extension SessionWatchRevisionTests {
       SessionFixture.piAssistant("Same reply", id: "new-completion", parent: "edit")
     ])
     try await fixture.tick()
-    try await fixture.requestsFinished.wait(2)
+    try await fixture.handledCompletions.wait(2)
     fixture.signal()
     #expect(await fixture.result(task) == 130)
     #expect(fixture.provider.recordedRequests.count == 2)
     #expect(
       fixture.provider.recordedRequests.allSatisfy {
-        $0.messages.last?.content.hasPrefix("Input:\nSame reply") == true
+        $0.messages.last?.content.contains("Reply to digest:\nSame reply") == true
       })
-    #expect(fixture.output.components(separatedBy: "turn 1").count == 3)
+    #expect(fixture.output.components(separatedBy: "Digest.").count == 3)
   }
 }

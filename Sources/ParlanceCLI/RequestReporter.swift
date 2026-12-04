@@ -7,6 +7,10 @@ import os
 public struct CLIRequestClock: Sendable {
   public var now: @Sendable () -> Duration
   public var subscribe: @Sendable (@escaping @Sendable () -> Void) -> @Sendable () -> Void
+  /// Frame notifications for an animated status line; none unless a clock provides them.
+  public var animate: @Sendable (@escaping @Sendable () -> Void) -> @Sendable () -> Void = { _ in
+    {}
+  }
 
   public init(
     now: @escaping @Sendable () -> Duration,
@@ -20,7 +24,7 @@ public struct CLIRequestClock: Sendable {
 
   public static var continuous: Self {
     let origin = ContinuousClock.now
-    return Self(
+    var clock = Self(
       now: { origin.duration(to: .now) },
       subscribe: { tick in
         let timer = DispatchSource.makeTimerSource(queue: .global())
@@ -29,7 +33,31 @@ public struct CLIRequestClock: Sendable {
         timer.activate()
         return { timer.cancel() }
       })
+    clock.animate = { frame in
+      let timer = DispatchSource.makeTimerSource(queue: .global())
+      timer.schedule(
+        deadline: .now() + .milliseconds(50), repeating: .milliseconds(50),
+        leeway: .milliseconds(10))
+      timer.setEventHandler(handler: frame)
+      timer.activate()
+      return { timer.cancel() }
+    }
+    return clock
   }
+}
+
+/// What `pl session watch` shows on its last line between blocks.
+struct WatchStatus: Equatable, Sendable {
+  var text: String
+  /// Something is in progress: the text carries a moving band where the terminal allows it.
+  var active = false
+}
+
+/// How the watch status line may be drawn. Without colour it is plain text and never animated.
+struct WatchStatusStyle: Sendable {
+  var color: Bool
+  var animated: Bool
+  var columns: @Sendable () -> Int
 }
 
 /// Owns stderr while a command runs. All writes and timer callbacks share the lock so a cleared
@@ -40,7 +68,7 @@ public struct CLIRequestClock: Sendable {
 /// Known limit: in-stream errors carry mapped provider statuses (e.g. overloaded -> 529), even
 /// though the HTTP response that started the stream was 2xx.
 final class RequestReporter: Sendable {
-  enum Request: String { case fix, quick, document, vocab, domain }
+  enum Request: String { case fix, quick, digest, document, vocab, domain }
   private struct State {
     var request: Request?
     var started: Duration = .zero
@@ -49,6 +77,10 @@ final class RequestReporter: Sendable {
     var retries = 0
     var retry: (deadline: Duration, cause: LLMErrorCode)?
     var waiting = false
+    var status: WatchStatus?
+    /// The line on screen carries the moving band, so frames redraw it.
+    var moving = false
+    var cursorHidden = false
     var visible = false
     var interrupted = false
   }
@@ -60,8 +92,13 @@ final class RequestReporter: Sendable {
   private let preset: String
   private let model: String
   private let reasoningMetadata: String
+  private let watch: WatchStatusStyle?
 
-  init(environment: CLIEnvironment, provider: ResolvedProvider, verbose: Bool) {
+  init(
+    environment: CLIEnvironment, provider: ResolvedProvider, verbose: Bool,
+    watch: WatchStatusStyle? = nil
+  ) {
+    self.watch = watch
     clock = environment.requestClock
     stderr = environment.stderr
     tty = environment.stderrIsTTY && environment.variables["TERM"] != "dumb"
@@ -106,16 +143,27 @@ final class RequestReporter: Sendable {
   func wrapping(_ environment: CLIEnvironment) -> CLIEnvironment {
     var environment = environment
     environment.stderr = { self.write($0) }
+    if watch != nil {
+      let stdout = environment.stdout
+      environment.stdout = { text in self.write(text, to: stdout) }
+    }
     return environment
   }
 
   func startTicker() -> @Sendable () -> Void {
     guard tty else { return {} }
-    return clock.subscribe { self.tick() }
+    let stopTicks = clock.subscribe { self.tick() }
+    guard let watch, watch.color, watch.animated else { return stopTicks }
+    let stopFrames = clock.animate { self.frame() }
+    return {
+      stopFrames()
+      stopTicks()
+    }
   }
 
   func begin(_ request: Request) {
     state.withLock {
+      if watch != nil { $0.status = WatchStatus(text: "reading the reply…", active: true) }
       $0.request = request
       $0.started = clock.now()
       $0.waitingSince = $0.started
@@ -130,9 +178,15 @@ final class RequestReporter: Sendable {
   func firstToken() {
     state.withLock {
       guard $0.request != nil else { return }
-      if $0.firstToken == nil { $0.firstToken = clock.now() - $0.started }
+      let first = $0.firstToken == nil
+      if first { $0.firstToken = clock.now() - $0.started }
       $0.waiting = false
-      clear(&$0)
+      if watch == nil {
+        clear(&$0)
+      } else if first {
+        // The status stays under the block while the rest arrives; only its timer goes.
+        drawStatus(&$0)
+      }
     }
   }
 
@@ -159,7 +213,39 @@ final class RequestReporter: Sendable {
   /// limit: a terminal stopped with Ctrl-S blocks this write, and with a busy writer the line
   /// stays on screen.
   func clearBeforeExit() {
-    state.withLockIfAvailable { clear(&$0) }
+    let cleared: Bool? = state.withLockIfAvailable {
+      // Nothing is drawn after this: a tick or a write that takes the lock next finds no request
+      // waiting and an interrupted reporter.
+      $0.interrupted = true
+      $0.waiting = false
+      clear(&$0)
+      if $0.cursorHidden { stderr(Self.showCursorSequence) }
+      $0.cursorHidden = false
+      return true
+    }
+    // A busy writer keeps the status line, but the cursor must come back whatever happens: the
+    // sequence is short, and at worst it lands inside a line that is about to be abandoned.
+    if cleared == nil, watch != nil, tty { stderr(Self.showCursorSequence) }
+  }
+
+  private static let showCursorSequence = "\u{1B}[?25h"
+
+  /// Watch keeps the cursor out of its pane: it would sit after the status line, and an unfocused
+  /// Terminal.app window leaves a piece of its outline behind each time that line moves.
+  func hideCursor() {
+    state.withLock {
+      guard tty, watch != nil, !$0.cursorHidden else { return }
+      stderr("\u{1B}[?25l")
+      $0.cursorHidden = true
+    }
+  }
+
+  func showCursor() {
+    state.withLock {
+      guard $0.cursorHidden else { return }
+      stderr(Self.showCursorSequence)
+      $0.cursorHidden = false
+    }
   }
 
   /// Best effort from the signal path; normal completion also clears the line.
@@ -179,10 +265,72 @@ final class RequestReporter: Sendable {
     }
   }
 
-  func write(_ text: String) {
+  /// Sets what the watch status line says between requests; `nil` removes the line.
+  func status(_ status: WatchStatus?) {
+    state.withLock {
+      guard $0.status != status else { return }
+      clear(&$0)
+      $0.status = status
+      drawStatus(&$0)
+    }
+  }
+
+  /// The watch status line: a retry countdown, or the current status with the seconds a request
+  /// has waited for its first text. It is cut to the pane, because a wrapped line cannot be
+  /// cleared, and rewritten in place so that a frame never leaves the row empty.
+  private func drawStatus(_ state: inout State) {
+    guard tty, let watch, !state.interrupted else { return }
+    let now = clock.now()
+    var text: String
+    var active = false
+    if state.request != nil, let retry = state.retry, retry.deadline > now {
+      let remaining = retry.deadline - now
+      let seconds = remaining.components.seconds + (remaining.components.attoseconds > 0 ? 1 : 0)
+      let cause = retry.cause == .rateLimit ? "rate limited" : "provider unavailable"
+      text = "retrying in \(seconds)s (\(cause))"
+    } else if let status = state.status {
+      if let retry = state.retry {
+        state.waitingSince = retry.deadline
+        state.retry = nil
+      }
+      text = status.text
+      active = status.active
+      if state.request != nil, state.firstToken == nil {
+        let waited = (now - state.waitingSince).components.seconds
+        if waited >= 2 { text += " \(waited)s" }
+      }
+    } else {
+      return
+    }
+    let line = TerminalWrap.truncate("· " + text, columns: watch.columns() - 1)
+    let drawn: String
+    if !watch.color {
+      drawn = line
+    } else if active && watch.animated {
+      drawn = Shimmer.render(line, lead: 2, at: now)
+    } else {
+      // Without motion an active status is still told apart from the idle one by its weight.
+      drawn =
+        (active ? "\u{1B}[2m· \u{1B}[22m" + line.dropFirst(2) : "\u{1B}[2m" + line) + "\u{1B}[0m"
+    }
+    stderr("\r" + drawn + "\u{1B}[K")
+    state.visible = true
+    state.moving = watch.color && watch.animated && active
+  }
+
+  /// One animation frame: only an active status moves.
+  private func frame() {
+    state.withLock {
+      guard $0.visible, $0.moving else { return }
+      drawStatus(&$0)
+    }
+  }
+
+  func write(_ text: String, to destination: (@Sendable (String) -> Void)? = nil) {
     state.withLock {
       clear(&$0)
-      stderr(text)
+      (destination ?? stderr)(text)
+      drawStatus(&$0)
     }
   }
 
@@ -199,6 +347,7 @@ final class RequestReporter: Sendable {
       guard let request = $0.request else { return }
       $0.waiting = false
       clear(&$0)
+      if watch != nil { $0.status = nil }
       if verbose {
         let http: String
         if let error {
@@ -231,6 +380,11 @@ final class RequestReporter: Sendable {
   private func tick() { state.withLock { render(&$0) } }
 
   private func render(_ state: inout State) {
+    if watch != nil {
+      // Between requests the status only changes when the watcher says so.
+      if state.request != nil { drawStatus(&state) }
+      return
+    }
     guard tty && state.waiting else { return }
     let now = clock.now()
     let text: String
@@ -253,5 +407,6 @@ final class RequestReporter: Sendable {
   private func clear(_ state: inout State) {
     if state.visible { stderr("\r\u{1B}[2K") }
     state.visible = false
+    state.moving = false
   }
 }

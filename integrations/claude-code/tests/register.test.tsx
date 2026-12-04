@@ -266,6 +266,7 @@ test('notices are not shown as the reason a run failed', async ($, on) => {
       stderr('pl: Keychain skipped in non-interactive mode.\n'),
       stderr('pl: model gemma4:12b has no profile in preset compatible; the first token may be slow.\n'),
       stderr('pl: a PEM block was redacted from the text sent; a stray marker takes the text around it too.\n'),
+      stderr('pl: the translation repeated the input unchanged; retrying without the conversation.\n'),
       stdout(aborted + '\n'),
     ],
     code: 130,

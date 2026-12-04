@@ -17,6 +17,7 @@ public struct ParlanceSettings: Sendable, Equatable, Codable {
   public var rewriteMode = RewriteSettings().mode
   /// Kept when the target language changes; read only where `LanguageCatalog.marksFormality` holds.
   public var formality = RewriteSettings().formality
+  public var autoTranslate = true
   public var autoExpandItems: Set<ExplainDeepSection> = []
   public var excludedAppBundleIDs: [String] = []
   public var glossaryEnabled = true
@@ -29,7 +30,7 @@ public struct ParlanceSettings: Sendable, Equatable, Codable {
 
   private enum CodingKeys: String, CodingKey {
     case providerPresetID, modelOverride, baseURLOverride, targetLanguage, nativeLanguage, tone
-    case rewriteMode, formality, glossaryEnabled
+    case rewriteMode, formality, glossaryEnabled, autoTranslate
     case autoExpandItems, excludedAppBundleIDs, screenContextEnabled, includeFixes, contextEnabled
   }
 
@@ -46,6 +47,7 @@ public struct ParlanceSettings: Sendable, Equatable, Codable {
       try values.decodeIfPresent(RewriteSettings.Mode.self, forKey: .rewriteMode) ?? .polish
     formality =
       try values.decodeIfPresent(RewriteSettings.Formality.self, forKey: .formality) ?? .formal
+    autoTranslate = try values.decodeIfPresent(Bool.self, forKey: .autoTranslate) ?? true
     autoExpandItems = try values.decode(Set<ExplainDeepSection>.self, forKey: .autoExpandItems)
     excludedAppBundleIDs = try values.decode([String].self, forKey: .excludedAppBundleIDs)
     screenContextEnabled = try values.decode(Bool.self, forKey: .screenContextEnabled)

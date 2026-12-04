@@ -48,7 +48,7 @@ enum SessionInput {
     let prepared = PreparedSubject(
       subject: ExplainSubject(
         input: input, context: background.isEmpty ? nil : .tail(background),
-        inputRedaction: .redact))
+        inputRedaction: .redact, conversation: true))
     let session = attachment(turns)
     return session.isEmpty
       ? prepared : prepared.attaching(ExplainAttachment(name: name + " session", text: session))
@@ -58,7 +58,8 @@ enum SessionInput {
     let agent: String
     let name: String
     let source: any SessionSource
-    let session: SessionRef
+    var session: SessionRef
+    let pinned: Bool
     let initialSessionIDs: Set<String>
   }
 
@@ -124,20 +125,24 @@ enum SessionInput {
       selected = session
     }
     return Binding(
-      agent: agent, name: name, source: source, session: selected,
+      agent: agent, name: name, source: source, session: selected, pinned: selection.id != nil,
       initialSessionIDs: Set(sessions.map(\.id)))
   }
 
   static func announce(
     _ selected: SessionRef, name: String, turns: [SessionTurn], environment: CLIEnvironment
   ) {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "HH:mm"
-    let started = selected.started.map { formatter.string(from: $0) } ?? "unknown"
+    let started = time(selected.started)
     environment.stderr(
       "pl: using \(name) session \(diagnostic(selected.id, limit: 8)) (started \(started), prompts: \(turns.filter { $0.prompt != nil }.count))\n"
     )
+  }
+
+  static func time(_ date: Date?) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "HH:mm"
+    return date.map { formatter.string(from: $0) } ?? "unknown"
   }
 
   static func reply(
@@ -152,7 +157,7 @@ enum SessionInput {
     return PreparedSubject(
       subject: ExplainSubject(
         input: input, context: background.isEmpty ? nil : .tail(background),
-        inputRedaction: .redact))
+        inputRedaction: .redact, conversation: true))
   }
 
   static func visible(_ text: String?) -> String {

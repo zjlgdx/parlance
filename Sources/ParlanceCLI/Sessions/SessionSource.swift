@@ -13,7 +13,10 @@ struct SessionTurn: Equatable, Sendable {
   var prompt: String?
   var reply: String?
   var complete: Bool
+  var completedAt: Date? = nil
   var identity: String? = nil
+  /// The agent stopped this turn without a reply to explain (aborted, failed, cut off).
+  var ended = false
 
   // Content equality predates watch; completion identity is compared explicitly by the watcher.
   static func == (lhs: Self, rhs: Self) -> Bool {
@@ -24,6 +27,8 @@ struct SessionTurn: Equatable, Sendable {
 
 protocol SessionParsing: Sendable {
   var turns: [SessionTurn] { get }
+  /// The agent is still working on the last question: it has no reply yet and has not stopped.
+  var turnInProgress: Bool { get }
   /// Identities of complete replies anywhere in the file, including entries off the active path.
   /// Watch treats them as already sent at startup.
   var settledIdentities: Set<String> { get }
@@ -32,6 +37,9 @@ protocol SessionParsing: Sendable {
 
 extension SessionParsing {
   var settledIdentities: Set<String> { [] }
+  var turnInProgress: Bool {
+    turns.last.map { !$0.complete && !$0.ended && $0.prompt != nil } ?? false
+  }
 }
 
 protocol SessionSource: Sendable {

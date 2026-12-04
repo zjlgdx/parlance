@@ -99,3 +99,13 @@ public enum LanguageCatalog {
     return value
   }
 }
+
+extension LanguageCatalog {
+  /// True when both tags name the same language in the same script: `en` and `en-GB`, but not
+  /// `zh-Hans` and `zh-Hant`.
+  static func sameWrittenLanguage(_ a: String, _ b: String) -> Bool {
+    let (a, b) = (Locale.Language(identifier: a), Locale.Language(identifier: b))
+    guard let code = a.languageCode, code == b.languageCode else { return false }
+    return a.script == b.script
+  }
+}

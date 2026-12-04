@@ -60,7 +60,10 @@ struct ExplainCommandPartsTests {
     #expect(
       request.messages == [
         LLMMessage(role: .system, content: system + format),
-        LLMMessage(role: .user, content: "Input:\na normal sentence"),
+        LLMMessage(
+          role: .user,
+          content: "Input:\na normal sentence\n\nWrite <translation> in Japanese, the native "
+            + "language, unless the input is itself written in Japanese; then write it in English."),
       ])
     let command = PreparedSubject(
       subject: ExplainSubject(input: "sudo rm -rf /tmp/build", inputRedaction: .keep))

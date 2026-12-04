@@ -205,7 +205,9 @@ struct ExplainAttachmentTests {
     #expect(user.hasSuffix("Attached notes.md:\nattached"))
     #expect(
       ExplainPrompt.quick(subject: subject, settings: ExplainSettings()).messages.last?.content
-        == user)
+        == user
+        + "\n\nWrite <translation> in Chinese, Simplified, the native language, unless the input is "
+        + "itself written in Chinese, Simplified; then write it in English.")
     #expect(
       ExplainPrompt.deep(.vocab, subject: subject, settings: ExplainSettings()).messages.last?
         .content == user)

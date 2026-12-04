@@ -29,7 +29,7 @@ struct GlossaryRunnerTests {
     let request = try #require(provider.recordedRequests.first)
     #expect(
       request.messages.last?.content
-        == "Input:\nrate limits\n\nBackground context:\nbackpressure\n\nGlossary: the user's own translations. Use them for these terms where they carry this meaning.\n- rate limit = 速率限制 (我的译法)\nUse these translations in <translation> and <plain>. Do not produce <term> cards for these terms."
+        == "Input:\nrate limits\n\nBackground context:\nbackpressure\n\nGlossary: the user's own translations. Use them for these terms where they carry this meaning.\n- rate limit = 速率限制 (我的译法)\nUse these translations in <translation> and <plain>. Do not produce <term> cards for these terms.\n\nWrite <translation> in Chinese, Simplified, the native language, unless the input is itself written in Chinese, Simplified; then write it in English."
     )
     let ordinary = PreparedSubject(
       subject: ExplainSubject(input: "rate limits", inputRedaction: .redact))
@@ -51,8 +51,10 @@ struct GlossaryRunnerTests {
         section, from: quick, settings: ExplainSettings(), provider: deeper,
         cancellation: LLMCancellation())
       {}
+      // Deep sections and follow-ups do not translate: the quick request's last line is not sent.
       #expect(
-        deeper.recordedRequests.first?.messages.last?.content == request.messages.last?.content)
+        deeper.recordedRequests.first?.messages.last?.content
+          == ExplainPrompt.user(subject: quick.subject))
     }
     let follow = MockProvider(scripts: [[.error(.auth(status: 401))]])
     for try await _ in ExplainRunner.followUp(
@@ -61,7 +63,9 @@ struct GlossaryRunnerTests {
         subject: quick.subject, quickResult: quick.snapshot.rawText),
       settings: ExplainSettings(), provider: follow, cancellation: LLMCancellation())
     {}
-    #expect(follow.recordedRequests.first?.messages[1] == request.messages[1])
+    #expect(
+      follow.recordedRequests.first?.messages[1].content
+        == ExplainPrompt.user(subject: quick.subject))
     #expect(quick.subject.forDocument().glossary == [entry])
     let attached = ordinary.attaching(ExplainAttachment(name: "backpressure", text: "backpressure"))
     #expect(

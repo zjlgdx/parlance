@@ -52,7 +52,7 @@ pl explain 'git rebase -i --autosquash origin/main'   # a shell command, part by
 pl explain --doc < plan.md                      # a whole document, section by section
 pl explain --session claude                     # explain the latest completed reply here
 pl explain --session codex "one-sided skip"     # look up a phrase in the session
-pl session watch codex   # explain each new reply in an adjacent terminal
+pl session watch codex   # a short digest of each new reply, in an adjacent terminal
 pl explain < agent-output.txt
 pl explain "connection pool exhausted" --show-sent
 ```
@@ -104,7 +104,7 @@ Answer `y` to add the marketplace, or add it first with `/plugin marketplace add
 - API keys come from an environment variable, macOS Keychain, or an `api_key_cmd` helper. Keys are never written to the configuration file. Noninteractive and SSH requests skip Keychain reads; use the provider's environment variable or a configured helper for those calls.
 - `pl fix` does **not** redact secrets from its input. It removes terminal escape codes, replaces protected terms with placeholders when sending, and restores those terms in the returned rewrite. Avoid submitting secrets you do not want the provider to receive.
 - `pl explain` redacts its input and context before sending. Pattern-based redaction can miss unusual formats. Use `pl explain --show-sent` to inspect the redacted text sent to the provider on stderr.
-- `pl explain --session` and `pl session watch` read local Claude Code, Codex or pi session records. It sends only question and reply text, with the same secret scrubbing; tool calls, tool results, thinking, recognized injected system text and compacted summaries are excluded. Session attachments contain at most the latest 1 MiB, cut at turn boundaries. Use `--show-sent` to inspect the actual content sent. Session paths and IDs are not sent. `pl session watch` automatically sends the latest completed reply at start and each new reply; while an explanation runs, only the newest new reply is kept.
+- `pl explain --session` and `pl session watch` read local Claude Code, Codex or pi session records. It sends only question and reply text, with the same secret scrubbing; tool calls, tool results, thinking, recognized injected system text and compacted summaries are excluded. Session attachments contain at most the latest 1 MiB, cut at turn boundaries. Use `--show-sent` to inspect the actual content sent. Session paths and IDs are not sent. `pl session watch` prints a short digest by default (use `--full` for the full translation). Without a `:ID` pin it follows a session started later in the same directory and sends that session’s replies too. Watch automatically sends the latest completed reply at start and each new reply; while an explanation runs, only the newest new reply is kept.
 - While the Claude Code mod is installed and its pane is on screen (shown, not a tab behind another pane), it sends each completed reply of Claude's main conversation automatically, through `pl` with the same scrubbing and exclusions; each request also carries text from the session's earlier questions and replies. Subagent replies and interrupted turns are not sent, and the explanation is drawn only in the pane.
 - `api_key_cmd` receives no stdin; stdout and stderr are captured, and helper output is never printed. Unlock helpers that require stdin or stderr interaction before running `pl`.
 

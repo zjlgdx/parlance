@@ -76,6 +76,7 @@ const NOTICES = [
   /^pl: model .* has no profile in preset /,
   /^pl: .* contains \d+ unknown field\(s\); ignored\./,
   /^pl: a PEM block was redacted from the text sent/,
+  /^pl: the translation repeated the input unchanged; retrying without the conversation\./,
 ]
 
 function lastDiagnostic(stderr: string): string | undefined {

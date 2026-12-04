@@ -353,15 +353,20 @@ public enum Glossary {
   }
 
   public static func paragraph(_ entries: [GlossaryEntry], explain: Bool) -> String {
+    paragraph(
+      entries,
+      rules: explain
+        ? "Use these translations in <translation> and <plain>. Do not produce <term> cards for these terms."
+        : "When a native-language expression matches, use its target-language expression. Keep terms already in the target language instead of replacing them with synonyms; inflect them when grammar requires it."
+    )
+  }
+
+  static func paragraph(_ entries: [GlossaryEntry], rules: String) -> String {
     guard !entries.isEmpty else { return "" }
     let lines = entries.map { original in
       let entry = original.redacted
       return "- \(entry.target) = \(entry.native)" + (entry.note.map { " (\($0))" } ?? "")
     }
-    let rules =
-      explain
-      ? "Use these translations in <translation> and <plain>. Do not produce <term> cards for these terms."
-      : "When a native-language expression matches, use its target-language expression. Keep terms already in the target language instead of replacing them with synonyms; inflect them when grammar requires it."
     return
       "\n\nGlossary: the user's own translations. Use them for these terms where they carry this meaning.\n"
       + lines.joined(separator: "\n") + "\n" + rules

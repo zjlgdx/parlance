@@ -1,3 +1,5 @@
+import Foundation
+
 public enum CommandEffect: String, Sendable, Equatable, CaseIterable {
   case writes, deletes, network, privilege
 }
@@ -56,6 +58,46 @@ public struct CommandPart: Sendable, Equatable {
   }
 }
 
+/// The first layout boundary in the cumulative snapshot also decides all subsequent snapshots.
+public struct ExplainTranslationDisplay: Sendable, Equatable {
+  public let decided: Bool
+  public let text: String
+
+  public static func decide(
+    _ snapshot: SectionsSnapshot, input: String, settings: ExplainSettings
+  ) -> Self {
+    if settings.translates || ShellCommandDetector.isCommand(input) {
+      return Self(
+        decided: true, text: snapshot.sections.first { $0.name == "translation" }?.text ?? "")
+    }
+    var source: SectionNode?
+    for node in snapshot.sections {
+      switch node.name {
+      case "source" where source == nil: source = node
+      case "plain", "terms":
+        if source != nil { return Self(decided: true, text: "") }
+      case "translation" where node.isClosed:
+        let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        guard source?.isClosed == true,
+          source?.text.trimmingCharacters(in: trim).lowercased() == "native", !node.text.isEmpty
+        else { return Self(decided: true, text: "") }
+        if let codes = LanguageScripts.codes(for: settings.nativeLanguage),
+          codes.isSubset(of: LanguageScripts.cjk), !LanguageScripts.containsLetter(input, in: codes)
+        {
+          return Self(decided: true, text: "")
+        }
+        let pair = ExplainRunner.Commas(settings, schema: .explainQuickPlain).pair
+        let normalized = CJKPunctuation.choose(pair, for: input)?.normalizingCommas(input) ?? input
+        let copy = TranslationCopyCheck.isCopy(
+          node.text, ofFolded: TranslationCopyCheck.fold(normalized))
+        return Self(decided: true, text: copy ? "" : node.text)
+      default: break
+      }
+    }
+    return Self(decided: snapshot.isFinished, text: "")
+  }
+}
+
 public struct ExplainSections: Sendable, Equatable {
   public struct Term: Sendable, Equatable {
     public let word: String
@@ -68,11 +110,11 @@ public struct ExplainSections: Sendable, Equatable {
   public let terms: [Term]
   public let command: [CommandPart]?
 
-  init(snapshot: SectionsSnapshot, input: String) {
+  init(snapshot: SectionsSnapshot, input: String, settings: ExplainSettings = .init()) {
     command = snapshot.sections.first { $0.name == "command" }?.children.map {
       CommandPart(section: $0, input: input)
     }
-    translation = snapshot.sections.first { $0.name == "translation" }?.text ?? ""
+    translation = ExplainTranslationDisplay.decide(snapshot, input: input, settings: settings).text
     plain = snapshot.sections.first { $0.name == "plain" }?.text ?? ""
     terms = Self.terms(in: snapshot)
   }
@@ -95,14 +137,43 @@ public struct ExplainQuick: Sendable, Equatable {
   public let eligibility: Eligibility
   public let subject: PreparedSubject
   public let usage: LLMUsage?
+  var settings = ExplainSettings()
+  public var copyRetried: Bool = false
   /// Available only after normal completion and structural validation.
   public var sections: ExplainSections? {
-    eligibility == .eligible ? ExplainSections(snapshot: snapshot, input: subject.input) : nil
+    eligibility == .eligible
+      ? ExplainSections(snapshot: snapshot, input: subject.input, settings: settings) : nil
   }
 }
 
 public enum ExplainMode: String, Sendable, Equatable {
-  case quick, document
+  case quick, document, digest
+}
+
+struct ExplainFieldDecoder {
+  let input: String
+  let decodesAll: Bool
+
+  init(input: String) {
+    self.input = input
+    decodesAll = !CommandPart.xmlEntities.contains { input.contains($0.0) }
+  }
+
+  func prose(_ text: String) -> String {
+    decodesAll ? CommandPart.decodingXMLEntities(text) : text
+  }
+
+  func copied(_ text: String) -> String {
+    decodesAll ? prose(text) : CommandPart.verbatim(text, in: input)
+  }
+
+  func terms(_ snapshot: SectionsSnapshot) -> [ExplainSections.Term] {
+    ExplainSections.terms(in: snapshot).map {
+      ExplainSections.Term(
+        word: copied($0.word), ipa: $0.ipa.map(prose),
+        meaning: prose($0.meaning), here: prose($0.here))
+    }
+  }
 }
 
 public struct ExplainDocumentSections: Sendable, Equatable {
@@ -123,24 +194,17 @@ public struct ExplainDocumentSections: Sendable, Equatable {
   /// decoded too. Public so streaming renderers can decode an in-progress snapshot the same way;
   /// part `i` here is child `i` of the snapshot's `<parts>`.
   public init(snapshot: SectionsSnapshot, input: String) {
-    let decodesAll = !CommandPart.xmlEntities.contains { input.contains($0.0) }
-    let prose = { decodesAll ? CommandPart.decodingXMLEntities($0) : $0 }
-    let copied = {
-      decodesAll ? CommandPart.decodingXMLEntities($0) : CommandPart.verbatim($0, in: input)
-    }
-    gist = prose(snapshot.sections.first { $0.name == "gist" }?.text ?? "")
+    let decoder = ExplainFieldDecoder(input: input)
+    gist = decoder.prose(snapshot.sections.first { $0.name == "gist" }?.text ?? "")
     decisions =
-      snapshot.sections.first { $0.name == "decisions" }?.children.map { prose($0.text) } ?? []
+      snapshot.sections.first { $0.name == "decisions" }?.children.map { decoder.prose($0.text) }
+      ?? []
     parts = (snapshot.sections.first { $0.name == "parts" }?.children ?? []).map { part in
       Part(
-        heading: copied(part.children.first { $0.name == "heading" }?.text ?? ""),
-        plain: prose(part.children.first { $0.name == "plain" }?.text ?? ""))
+        heading: decoder.copied(part.children.first { $0.name == "heading" }?.text ?? ""),
+        plain: decoder.prose(part.children.first { $0.name == "plain" }?.text ?? ""))
     }
-    terms = ExplainSections.terms(in: snapshot).map {
-      ExplainSections.Term(
-        word: copied($0.word), ipa: $0.ipa.map(prose), meaning: prose($0.meaning),
-        here: prose($0.here))
-    }
+    terms = decoder.terms(snapshot)
   }
 }
 
@@ -164,6 +228,13 @@ public struct ExplainDocument: Sendable, Equatable {
 public enum ExplainDeepSection: String, Sendable, Equatable, CaseIterable {
   case vocab, domain
   var schema: SectionSchema { self == .vocab ? .explainVocab : .explainDomain }
+}
+
+public struct ExplainTranslation: Sendable, Equatable {
+  public let snapshot: SectionsSnapshot
+  public let eligibility: Eligibility
+  public let subject: PreparedSubject
+  public let usage: LLMUsage?
 }
 
 public struct ExplainDeep: Sendable, Equatable {
@@ -206,6 +277,8 @@ public enum ExplainUpdate<Result: Sendable & Equatable>: Sendable, Equatable {
   /// Follow-up uses rawText, with no parsed sections.
   case sections(SectionsSnapshot)
   case retrying(after: Duration, cause: LLMErrorCode)
+  /// A copied session translation was discarded. The quick request restarts without the conversation.
+  case copyRetry
   case completed(Result)
 }
 
@@ -231,14 +304,48 @@ public enum ExplainRunner {
     cancellation: LLMCancellation, glossaryStore: GlossaryStore? = nil
   ) -> AsyncThrowingStream<ExplainUpdate<ExplainQuick>, any Error> {
     let prepared = prepared.withGlossary(glossaryStore, settings: settings)
-    return run(
-      request: ExplainPrompt.quick(subject: prepared, settings: settings),
-      schema: ShellCommandDetector.isCommand(prepared.input) ? .explainCommand : .explainQuick,
-      prepared: prepared, provider: provider, cancellation: cancellation
-    ) {
-      ExplainQuick(
-        snapshot: $0.snapshot, eligibility: $0.eligibility, subject: prepared, usage: $0.usage)
+    let schema: SectionSchema =
+      ShellCommandDetector.isCommand(prepared.input)
+      ? .explainCommand : settings.translates ? .explainQuick : .explainQuickPlain
+    return updates(prepared: prepared, cancellation: cancellation) { continuation in
+      @Sendable func attempt(
+        _ subject: PreparedSubject, token: LLMCancellation, check: TranslationCopyCheck? = nil
+      ) async -> RunnerAttempt {
+        await runAttempt(
+          request: ExplainPrompt.quick(subject: subject, settings: settings), schema: schema,
+          prepared: subject, languages: settings, provider: provider, cancellation: token,
+          continuation: continuation, check: check)
+      }
+
+      let check = TranslationCopyCheck(prepared, schema: schema, settings: settings)
+      if let child = check?.cancellation {
+        cancellation.onCancel { [weak child] in child?.cancel() }
+      }
+      let first = await attempt(prepared, token: check?.cancellation ?? cancellation, check: check)
+      if check?.copied == true, !cancellation.isCancelled {
+        continuation.yield(.copyRetry)
+        let retry = await attempt(prepared.withoutConversation(), token: cancellation)
+        return ExplainQuick(
+          snapshot: retry.snapshot, eligibility: retry.eligibility,
+          subject: prepared, usage: LLMUsage.combinedUsage(first.usage, retry.usage),
+          settings: settings, copyRetried: true)
+      }
+      return ExplainQuick(
+        snapshot: first.snapshot, eligibility: first.eligibility, subject: prepared,
+        usage: first.usage, settings: settings)
     }
+  }
+
+  public static func digest(
+    prepared: PreparedSubject, settings: ExplainSettings, provider: any LLMProvider,
+    cancellation: LLMCancellation, glossaryStore: GlossaryStore? = nil
+  ) -> AsyncThrowingStream<ExplainUpdate<ExplainDigest>, any Error> {
+    let subject = prepared.withGlossary(glossaryStore, settings: settings)
+    return run(
+      request: ExplainPrompt.digest(subject: subject, settings: settings),
+      schema: .explainDigest, prepared: subject, languages: settings,
+      provider: provider, cancellation: cancellation
+    ) { ExplainDigest(subject: subject, attempt: $0) }
   }
 
   public static func document(
@@ -258,7 +365,8 @@ public enum ExplainRunner {
     let subject = prepared.forDocument().withGlossary(glossaryStore, settings: settings)
     return run(
       request: ExplainPrompt.document(subject: subject, settings: settings),
-      schema: .explainDocument, prepared: subject, provider: provider, cancellation: cancellation
+      schema: .explainDocument, prepared: subject, languages: settings,
+      provider: provider, cancellation: cancellation
     ) {
       ExplainDocument(
         snapshot: $0.snapshot, eligibility: $0.eligibility, subject: subject, usage: $0.usage)
@@ -275,11 +383,29 @@ public enum ExplainRunner {
     }
     return run(
       request: ExplainPrompt.deep(section, subject: quick.subject, settings: settings),
-      schema: section.schema, provider: provider, cancellation: cancellation
+      schema: section.schema, languages: settings, provider: provider,
+      cancellation: cancellation
     ) {
       ExplainDeep(
         section: section, snapshot: $0.snapshot, eligibility: $0.eligibility,
         subject: quick.subject, usage: $0.usage)
+    }
+  }
+
+  public static func translate(
+    from quick: ExplainQuick, settings: ExplainSettings, provider: any LLMProvider,
+    cancellation: LLMCancellation
+  ) -> AsyncThrowingStream<ExplainUpdate<ExplainTranslation>, any Error> {
+    guard quick.eligibility == .eligible else {
+      return AsyncThrowingStream { $0.finish(throwing: ExplainError.ineligibleQuick) }
+    }
+    return run(
+      request: ExplainPrompt.translation(subject: quick.subject, settings: settings),
+      schema: .explainTranslation, languages: settings, provider: provider,
+      cancellation: cancellation
+    ) {
+      ExplainTranslation(
+        snapshot: $0.snapshot, eligibility: $0.eligibility, subject: quick.subject, usage: $0.usage)
     }
   }
 
@@ -304,11 +430,11 @@ public enum ExplainRunner {
   ) -> SectionsSnapshot {
     guard let prepared, !prepared.glossary.isEmpty else { return snapshot }
     var copy = snapshot
-    let document = schema == .explainDocument
+    let decodesWords = schema == .explainDocument || schema == .explainDigest
     for index in copy.sections.indices where copy.sections[index].name == "terms" {
       copy.sections[index].children.removeAll { term in
         var word = term.children.first { $0.name == "word" }?.text ?? ""
-        if document {
+        if decodesWords {
           word =
             CommandPart.xmlEntities.contains { prepared.input.contains($0.0) }
             ? CommandPart.verbatim(word, in: prepared.input) : CommandPart.decodingXMLEntities(word)
@@ -319,24 +445,91 @@ public enum ExplainRunner {
     return copy
   }
 
+  /// Commas in Chinese or Japanese fields (#440). Fields copied from the input (term words,
+  /// command code, document headings) keep the model's text; `<translation>` may be in either
+  /// language of the pair (the model picks the direction), except a command's, which the prompt
+  /// keeps in the native language; every other field is in the native language.
+  struct Commas: Sendable {
+    let native: CJKPunctuation?
+    let pair: [CJKPunctuation]
+
+    init(_ settings: ExplainSettings?, schema: SectionSchema?) {
+      native = settings.flatMap { CJKPunctuation(language: $0.nativeLanguage) }
+      let translation =
+        schema == .explainCommand
+        ? [settings?.nativeLanguage] : [settings?.nativeLanguage, settings?.targetLanguage]
+      pair = translation.compactMap { $0.flatMap(CJKPunctuation.init(language:)) }
+    }
+
+    func apply(_ snapshot: SectionsSnapshot) -> SectionsSnapshot {
+      guard !pair.isEmpty else { return snapshot }
+      func normalized(_ node: SectionNode) -> SectionNode {
+        var node = node
+        let punctuation: CJKPunctuation? =
+          switch node.name {
+          case "word", "code", "heading", "source": nil
+          case "translation": CJKPunctuation.choose(pair, for: node.text)
+          default: native
+          }
+        if let punctuation { node.text = punctuation.normalizingCommas(node.text) }
+        node.children = node.children.map(normalized)
+        return node
+      }
+      var copy = snapshot
+      copy.sections = copy.sections.map(normalized)
+      return copy
+    }
+  }
+
   private static func run<Result: Sendable & Equatable>(
     request: LLMRequest, schema: SectionSchema?, prepared: PreparedSubject? = nil,
-    provider: any LLMProvider, cancellation: LLMCancellation,
+    languages: ExplainSettings? = nil, provider: any LLMProvider, cancellation: LLMCancellation,
     result: @escaping @Sendable (RunnerAttempt) -> Result
+  ) -> AsyncThrowingStream<ExplainUpdate<Result>, any Error> {
+    updates(prepared: prepared, cancellation: cancellation) { continuation in
+      result(
+        await runAttempt(
+          request: request, schema: schema, prepared: prepared, languages: languages,
+          provider: provider, cancellation: cancellation, continuation: continuation))
+    }
+  }
+
+  private static func runAttempt<Result>(
+    request: LLMRequest, schema: SectionSchema?, prepared: PreparedSubject?,
+    languages: ExplainSettings?, provider: any LLMProvider, cancellation: LLMCancellation,
+    continuation: AsyncThrowingStream<ExplainUpdate<Result>, any Error>.Continuation,
+    check: TranslationCopyCheck? = nil
+  ) async -> RunnerAttempt {
+    let commas = Commas(languages, schema: schema)
+    @Sendable func filtered(_ snapshot: SectionsSnapshot) -> SectionsSnapshot {
+      commas.apply(filterTerms(snapshot, prepared: prepared, schema: schema))
+    }
+    @Sendable func forward(_ snapshot: SectionsSnapshot) {
+      continuation.yield(.sections(filtered(snapshot)))
+    }
+    let attempt = await RunnerAttempt.run(
+      request: request, schema: schema, provider: provider, cancellation: cancellation,
+      sections: { snapshot in
+        if let check { check.receive(snapshot, forward: forward) } else { forward(snapshot) }
+      },
+      retrying: { after, cause in
+        if check?.copied != true { continuation.yield(.retrying(after: after, cause: cause)) }
+      })
+    if !cancellation.isCancelled, let held = check?.held { forward(held) }
+    return RunnerAttempt(
+      snapshot: filtered(attempt.snapshot), eligibility: attempt.eligibility, usage: attempt.usage)
+  }
+
+  private static func updates<Result>(
+    prepared: PreparedSubject?, cancellation: LLMCancellation,
+    operation:
+      @escaping @Sendable (AsyncThrowingStream<ExplainUpdate<Result>, any Error>.Continuation) async
+      -> Result
   ) -> AsyncThrowingStream<ExplainUpdate<Result>, any Error> {
     let (stream, continuation) = AsyncThrowingStream<ExplainUpdate<Result>, any Error>.makeStream()
     if let prepared { continuation.yield(.prepared(prepared)) }
     let task = Task {
-      let attempt = await RunnerAttempt.run(
-        request: request, schema: schema, provider: provider, cancellation: cancellation,
-        sections: {
-          continuation.yield(.sections(filterTerms($0, prepared: prepared, schema: schema)))
-        },
-        retrying: { continuation.yield(.retrying(after: $0, cause: $1)) })
-      let filtered = RunnerAttempt(
-        snapshot: filterTerms(attempt.snapshot, prepared: prepared, schema: schema),
-        eligibility: attempt.eligibility, usage: attempt.usage)
-      continuation.yield(.completed(result(filtered)))
+      continuation.yield(.completed(await operation(continuation)))
       continuation.finish()
     }
     continuation.onTermination = { reason in
