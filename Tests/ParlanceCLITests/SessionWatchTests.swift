@@ -957,6 +957,25 @@ extension SessionWatchTests {
       fixture.output.hasSuffix(
         withTerm ? "─\n· lease：租约；任务的占用标记\n" : " · nothing to explain ──\n"))
   }
+
+  /// Han characters in a Japanese reply are also Chinese letters, but the reader still needs the
+  /// gist and the asks of a reply in a third language (#477).
+  @Test func aReplyInAThirdLanguageKeepsItsGistAndAsks() async throws {
+    let fixture = try SessionWatchFixture(scripts: [
+      [
+        .event(.text("<gist>改动已完成。</gist><asks><ask>请确认。</ask></asks><terms></terms>")),
+        .event(.finished(.stop)),
+      ]
+    ])
+    try fixture.append(fixture.records(1, reply: "認証情報の更新後、接続確認を実行してください。"))
+    let task = Task { await fixture.run() }
+    defer { fixture.stop(task) }
+    try await fixture.handledCompletions.wait()
+    fixture.signal()
+    #expect(await fixture.result(task) == 130)
+    #expect(fixture.output.contains("改动已完成。"))
+    #expect(fixture.output.contains("→ 请确认。"))
+  }
 }
 
 extension SessionWatchTests {
