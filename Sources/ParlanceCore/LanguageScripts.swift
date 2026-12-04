@@ -57,8 +57,7 @@ public enum LanguageScripts {
       let outsideLetters = try? NSRegularExpression(pattern: outside),
       let denseOutside = try? NSRegularExpression(pattern: "[" + outside + "&&" + dense + "]")
     else { return false }
-    let prose = CJKPunctuation.prose(text).replacingOccurrences(
-      of: "「[^」]*」|『[^』]*』|“[^”]*”|\"[^\"]*\"", with: " ", options: .regularExpression)
+    let prose = unquotedProse(text)
     let range = NSRange(prose.startIndex..., in: prose)
     let outsideCount =
       outsideLetters.numberOfMatches(in: prose, range: range)
@@ -85,5 +84,32 @@ public enum LanguageScripts {
     let dense = !own.isDisjoint(with: cjk)
     let ownCount = ownLetters.numberOfMatches(in: prose, range: range) * (dense ? 3 : 1)
     return ownCount > 0 && ownCount >= otherLetters.numberOfMatches(in: prose, range: range)
+  }
+
+  /// Whether `text` is in `language` itself, not in a third language that shares its letters:
+  /// `isWritten`, and the unquoted prose has no letter outside the scripts of the two languages
+  /// (Latin and common characters aside, as in `isWrittenOutside`), so a Japanese reply is not
+  /// Chinese however few kana it has. A language written in Han and another script (Japanese,
+  /// Korean) must also show a letter of that other script, so a Chinese reply is not Japanese.
+  public static func isWrittenOnly(_ text: String, in language: String, ratherThan other: String)
+    -> Bool
+  {
+    guard isWritten(text, in: language, ratherThan: other), let own = codes(for: language),
+      let others = codes(for: other)
+    else { return false }
+    let excluded = own.union(others).union(["Latn", "Zyyy", "Zinh"]).sorted()
+      .map { "\\p{scx=\($0)}" }.joined()
+    let prose = unquotedProse(text)
+    guard prose.range(of: "[\\p{L}--[" + excluded + "]]", options: .regularExpression) == nil
+    else { return false }
+    let distinct = own.subtracting(["Hani"])
+    return !own.contains("Hani") || distinct.isEmpty || containsLetter(prose, in: distinct)
+  }
+
+  /// Prose without quoted spans (「…」, 『…』, “…”, "…"): native text may quote a label in another
+  /// language (`打开「アプリケーション」`).
+  private static func unquotedProse(_ text: String) -> String {
+    CJKPunctuation.prose(text).replacingOccurrences(
+      of: "「[^」]*」|『[^』]*』|“[^”]*”|\"[^\"]*\"", with: " ", options: .regularExpression)
   }
 }
