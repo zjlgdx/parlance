@@ -522,7 +522,9 @@ public enum ExplainFormat: Sendable, Equatable {
   /// Whether every readable segment is already in the reader's native language, so there is
   /// nothing to translate. Scripts settle it only for a native language written in Han, kana or
   /// hangul that shares no script with the target; its prose may still carry Latin acronyms, so
-  /// most of each segment's letters must be native. Every other segment must have no letter of a
+  /// most of each segment's letters must be native, none may belong to a third script (kana in a
+  /// comment for a reader of Chinese), and Japanese or Korean must show kana or hangul, as Han
+  /// alone may be Chinese. Every other segment must have no letter of a
   /// script only the target uses, and since its letters fit many languages (English and French;
   /// Chinese and Japanese kanji), the language recognizer must also name the native language for
   /// the segments together. Anything else, including a language the recognizer does not know,
@@ -540,7 +542,7 @@ public enum ExplainFormat: Sendable, Equatable {
     guard !prose.isEmpty else { return true }
     if own.isDisjoint(with: others), !own.isDisjoint(with: LanguageScripts.cjk) {
       return prose.allSatisfy {
-        LanguageScripts.isWritten($0, in: native, ratherThan: target)
+        LanguageScripts.isWrittenOnly($0, in: native, ratherThan: target)
       }
     }
     let foreign = others.subtracting(own)

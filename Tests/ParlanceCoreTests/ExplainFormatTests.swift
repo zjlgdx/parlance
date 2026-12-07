@@ -156,6 +156,27 @@ struct ExplainFormatTests {
     }
   }
 
+  /// Han letters alone do not make a comment the reader's own: a Japanese comment shares kanji
+  /// with Chinese, and a Chinese one is not Japanese without kana.
+  @Test(arguments: [
+    ("zh-Hans", "// 設定を読み込んでからクライアントを作る", true),
+    ("zh-Hans", "// 설정을 읽은 뒤 클라이언트를 만든다", true),
+    ("zh-Hans", "// 读取设置后再创建客户端", false),
+    ("ja", "// 读取设置后再创建客户端", true),
+    ("ja", "// 設定を読み込んでからクライアントを作る", false),
+  ])
+  func commentsInAnotherLanguageWithHanKeepTheTranslation(
+    native: String, comment: String, hasProse: Bool
+  ) {
+    let settings = ExplainSettings(targetLanguage: "en", nativeLanguage: native)
+    let input = comment + "\nconst config = loadConfig()\nconst client = createClient(config)"
+    guard case .code(let code) = ExplainFormat.detect(input, settings: settings) else {
+      Issue.record("Expected code: \(comment)")
+      return
+    }
+    #expect(code.hasProse == hasProse, "\(native): \(comment)")
+  }
+
   @Test func numericOperandsAreNotGutters() {
     for (input, expected) in [
       ("100 + offset(),\n101 + offset(),", "100 + offset(),\n101 + offset(),"),
