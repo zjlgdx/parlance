@@ -106,19 +106,23 @@ struct ExplainWindowTests {
         "\(fixture.name)")
       #expect(result.eligibility == .eligible)
       #expect(provider.recordedRequests.count == 1)
-      var sent = "Input:\n\(policy == .keep ? fixture.input : fixture.expectedInput)"
+      var sent = "<input>\n\(policy == .keep ? fixture.input : fixture.expectedInput)\n</input>"
       if fixture.kind == "around" {
         sent += "\n\nBackground before input:\n\(fixture.expectedBefore!)"
         sent += "\n\nBackground after input:\n\(fixture.expectedAfter!)"
       } else if fixture.kind == "tail" {
         sent += "\n\nBackground context:\n\(fixture.expectedBefore!)"
       }
-      if !ShellCommandDetector.isCommand(fixture.input) {
+      // This multiline assignment is classified as code before its fake PEM value is redacted.
+      let code = fixture.name == "input overlap assignment"
+      if !ShellCommandDetector.isCommand(fixture.input), !code {
         sent +=
           "\n\nWrite <translation> in Chinese, Simplified, the native language, unless the input is "
           + "itself written in Chinese, Simplified; then write it in English."
       }
-      #expect(provider.recordedRequests[0].messages.last == LLMMessage(role: .user, content: sent))
+      #expect(
+        provider.recordedRequests[0].messages.last == LLMMessage(role: .user, content: sent),
+        "\(fixture.name)")
     }
   }
 
@@ -435,7 +439,8 @@ struct ExplainRunnerTests {
       "In <meaning>, give a well-known term its usual meaning",
       "Write every <word> in French", "<meaning>its meaning in Japanese",
       "the target-language expression for a",
-      "When the input contains a table", "as a Markdown table", "the same rows and columns",
+      "Otherwise, when the input contains a table", "as a Markdown table",
+      "the same rows and columns",
       "| --- | --- |",
     ] {
       #expect(quick.contains(fragment), "missing \(fragment)")
@@ -445,5 +450,10 @@ struct ExplainRunnerTests {
     let domain = ExplainPrompt.deep(.domain, subject: subject, settings: settings).messages[0]
       .content
     #expect(domain.contains("background knowledge and related concepts"))
+    // #484: with only the XML wrapper named, gemini-3.5-flash-lite filled zh-Hant vocab with HTML.
+    for deep in [vocab, domain] {
+      #expect(deep.contains("Format the text inside the element as Markdown"))
+      #expect(deep.contains("any HTML tag would show as literal text"))
+    }
   }
 }

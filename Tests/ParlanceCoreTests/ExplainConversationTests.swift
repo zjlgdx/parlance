@@ -3,8 +3,7 @@ import Testing
 
 @testable import ParlanceCore
 
-/// The request for a subject whose context is a conversation (#448). Every other subject keeps
-/// the request it had.
+/// Conversation subjects put the input last (#448); other subjects put it before background.
 struct ExplainConversationTests {
   private let background =
     "User: Fix it.\n\nAssistant: Earlier reply.\n\nUser: Reply with exactly: ok"
@@ -58,7 +57,7 @@ struct ExplainConversationTests {
   @Test func otherSubjectsKeepTheInputFirst() {
     #expect(
       ExplainPrompt.user(subject: subject(conversation: false))
-        == "Input:\nDone. All tests pass.\n\nBackground context:\n\(background)\n\n"
+        == "<input>\nDone. All tests pass.\n</input>\n\nBackground context:\n\(background)\n\n"
         + "Attached notes.md:\nA note.\n\n\(glossary)")
   }
 
@@ -66,7 +65,10 @@ struct ExplainConversationTests {
     let source = ExplainSource(app: "Terminal", title: "session", scope: .focusedText)
     let prepared = subject(conversation: true, source: source)
     let sent = ExplainPrompt.user(subject: prepared)
-    #expect(sent.hasPrefix("Source: Terminal — session\n\n<conversation>\n"))
+    #expect(
+      sent.hasPrefix(
+        "<selected_in>Terminal — session</selected_in>\n\n<conversation>\n"
+      ))
     #expect(sent.hasSuffix("\n\n<input>\nDone. All tests pass.\n</input>"))
     #expect(prepared.forDocument().conversation)
     #expect(!subject(conversation: false).forDocument().conversation)

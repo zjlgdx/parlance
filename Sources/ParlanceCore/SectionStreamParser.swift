@@ -39,6 +39,9 @@ public struct SectionSchema: Sendable, Equatable {
           minimum: 0, maximum: nil)
       ]),
   ])
+  public static let explainCode = SectionSchema(tags: [
+    Tag("translation", minimum: 0), Tag("plain", nonEmpty: true), explainQuick.tags[2],
+  ])
   public static let explainQuickPlain = SectionSchema(tags: [
     Tag("source", nonEmpty: true), Tag("translation", minimum: 0), Tag("plain", nonEmpty: true),
     explainQuick.tags[2],

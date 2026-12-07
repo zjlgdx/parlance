@@ -109,6 +109,7 @@ public struct PreparedSubject: Sendable, Equatable {
   }
 
   public let input: String
+  public let format: ExplainFormat
   /// Actual redacted send windows, preserving which side of the selection they came from.
   public private(set) var context: ExplainContext?
   public private(set) var elsewhere: [String]
@@ -123,10 +124,15 @@ public struct PreparedSubject: Sendable, Equatable {
   private let backgroundPEM: Bool
   private var attachmentPEM = false
 
-  public init(subject: ExplainSubject) {
+  public init(subject: ExplainSubject, settings: ExplainSettings = .init()) {
+    let detected = ExplainFormat.detect(subject.input, settings: settings)
+    let text: String
+    if case .code(let code) = detected { text = code.text } else { text = subject.input }
     let input =
       subject.inputRedaction == .redact
-      ? Redactor.redact(subject.input) : Redacted(text: subject.input, pemRedacted: false)
+      ? Redactor.redact(text) : Redacted(text: text, pemRedacted: false)
+    // Keep classification from before redaction, but never retain the unredacted code text.
+    format = detected.replacingText(input.text)
     self.input = input.text
     conversation = subject.conversation
     inputPEM = input.pemRedacted
@@ -190,11 +196,29 @@ public struct PreparedSubject: Sendable, Equatable {
     backgroundPEM = pem
   }
 
+  /// Preparation may precede the choice of languages; update prose eligibility without
+  /// reclassifying redacted input or keeping any of the original unredacted text.
+  func withFormatSettings(_ settings: ExplainSettings) -> Self {
+    PreparedSubject(
+      input: input, preserving: self, inputPEM: inputPEM, keepingAttachment: true,
+      format: format.using(settings))
+  }
+
+  /// Cmd-3 keeps the ordinary language directions for code; only its conditional system rule
+  /// differs. This view retains the exact prepared input and background without redetecting them.
+  func forTranslationDirections() -> Self {
+    guard format.isCode else { return self }
+    return PreparedSubject(
+      input: input, preserving: self, inputPEM: inputPEM, keepingAttachment: true, format: .text)
+  }
+
   /// Copies everything prepared but the input, and the attachment only when `keepingAttachment`.
   private init(
-    input: String, preserving subject: PreparedSubject, inputPEM: Bool, keepingAttachment: Bool
+    input: String, preserving subject: PreparedSubject, inputPEM: Bool, keepingAttachment: Bool,
+    format: ExplainFormat? = nil
   ) {
     self.input = input
+    self.format = (format ?? subject.format).replacingText(input)
     glossary = subject.glossary
     glossaryWarnings = subject.glossaryWarnings
     glossaryPrepared = subject.glossaryPrepared
@@ -234,8 +258,11 @@ public struct PreparedSubject: Sendable, Equatable {
   /// margins or attachment text to match again, and a correction changes a few characters of
   /// the same passage. The glossary is matched again against the new input on the next run.
   public func correcting(_ input: String) -> PreparedSubject {
+    let detected = ExplainFormat.detect(input, settings: .init())
+    let text: String
+    if case .code(let code) = detected { text = code.text } else { text = input }
     var copy = PreparedSubject(
-      input: input, preserving: self, inputPEM: false, keepingAttachment: true)
+      input: text, preserving: self, inputPEM: false, keepingAttachment: true, format: detected)
     copy.glossary = []
     copy.glossaryWarnings = []
     copy.glossaryPrepared = false

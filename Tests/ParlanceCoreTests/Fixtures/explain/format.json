@@ -1,0 +1,1662 @@
+[
+  {
+    "id": "c1-gutter-zh-Hans",
+    "input": "List<RegionConfigEntity> configs = regionConfigMapper.listActiveByType(49+\n        AcmeVoiceAllowlistConstant.CONFIG_TYPE);",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "List<RegionConfigEntity> configs = regionConfigMapper.listActiveByType(49+\n        AcmeVoiceAllowlistConstant.CONFIG_TYPE);"
+  },
+  {
+    "id": "c1b-method-zh-Hans",
+    "input": "44 +    public boolean isInVoiceAllowlist(Long adminInternalId) {\n45 +        if (adminInternalId == null) {\n46 +            return false;\n47 +        }\n48 +        List<RegionConfigEntity> configs = regionConfigMapper.listActiveByType(\n49 +            AcmeVoiceAllowlistConstant.CONFIG_TYPE);\n50 +        if (CollectionUtils.isEmpty(configs)) {\n51 +            return false;\n52 +        }\n53 +        String target = String.valueOf(adminInternalId);\n54 +        for (RegionConfigEntity config : configs) {\n55 +            if (config == null || StringUtils.isBlank(config.getValue())) {\n56 +                continue;\n57 +            }\n58 +            if (containsExactId(config.getValue(), target)) {\n59 +                return true;\n60 +            }\n61 +        }\n62 +        return false;\n63 +    }",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": false,
+    "expected": "+    public boolean isInVoiceAllowlist(Long adminInternalId) {\n+        if (adminInternalId == null) {\n+            return false;\n+        }\n+        List<RegionConfigEntity> configs = regionConfigMapper.listActiveByType(\n+            AcmeVoiceAllowlistConstant.CONFIG_TYPE);\n+        if (CollectionUtils.isEmpty(configs)) {\n+            return false;\n+        }\n+        String target = String.valueOf(adminInternalId);\n+        for (RegionConfigEntity config : configs) {\n+            if (config == null || StringUtils.isBlank(config.getValue())) {\n+                continue;\n+            }\n+            if (containsExactId(config.getValue(), target)) {\n+                return true;\n+            }\n+        }\n+        return false;\n+    }"
+  },
+  {
+    "id": "c1b-method-ja",
+    "input": "44 +    public boolean isInVoiceAllowlist(Long adminInternalId) {\n45 +        if (adminInternalId == null) {\n46 +            return false;\n47 +        }\n48 +        List<RegionConfigEntity> configs = regionConfigMapper.listActiveByType(\n49 +            AcmeVoiceAllowlistConstant.CONFIG_TYPE);\n50 +        if (CollectionUtils.isEmpty(configs)) {\n51 +            return false;\n52 +        }\n53 +        String target = String.valueOf(adminInternalId);\n54 +        for (RegionConfigEntity config : configs) {\n55 +            if (config == null || StringUtils.isBlank(config.getValue())) {\n56 +                continue;\n57 +            }\n58 +            if (containsExactId(config.getValue(), target)) {\n59 +                return true;\n60 +            }\n61 +        }\n62 +        return false;\n63 +    }",
+    "native": "ja",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": false,
+    "expected": "+    public boolean isInVoiceAllowlist(Long adminInternalId) {\n+        if (adminInternalId == null) {\n+            return false;\n+        }\n+        List<RegionConfigEntity> configs = regionConfigMapper.listActiveByType(\n+            AcmeVoiceAllowlistConstant.CONFIG_TYPE);\n+        if (CollectionUtils.isEmpty(configs)) {\n+            return false;\n+        }\n+        String target = String.valueOf(adminInternalId);\n+        for (RegionConfigEntity config : configs) {\n+            if (config == null || StringUtils.isBlank(config.getValue())) {\n+                continue;\n+            }\n+            if (containsExactId(config.getValue(), target)) {\n+                return true;\n+            }\n+        }\n+        return false;\n+    }"
+  },
+  {
+    "id": "c2-github-hunk-zh-Hans",
+    "input": "@@ -41,12 +41,19 @@ export class SyncClient {\n   async push(batch: ChangeBatch): Promise<void> {\n-    await this.http.post(\"/v2/sync\", batch);\n+    let attempt = 0;\n+    // Back off exponentially, but give up after maxRetries so a dead\n+    // server does not pin the UI thread forever.\n+    while (true) {\n+      try {\n+        await this.http.post(\"/v2/sync\", batch, { timeoutMs: this.timeoutMs });\n+        return;\n+      } catch (err) {\n+        if (!isRetryable(err) || ++attempt > this.maxRetries) throw err;\n+        await sleep(Math.min(30_000, 2 ** attempt * 250) + jitter());\n+      }\n+    }\n   }",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": "@@ -41,12 +41,19 @@ export class SyncClient {\n   async push(batch: ChangeBatch): Promise<void> {\n-    await this.http.post(\"/v2/sync\", batch);\n+    let attempt = 0;\n+    // Back off exponentially, but give up after maxRetries so a dead\n+    // server does not pin the UI thread forever.\n+    while (true) {\n+      try {\n+        await this.http.post(\"/v2/sync\", batch, { timeoutMs: this.timeoutMs });\n+        return;\n+      } catch (err) {\n+        if (!isRetryable(err) || ++attempt > this.maxRetries) throw err;\n+        await sleep(Math.min(30_000, 2 ** attempt * 250) + jitter());\n+      }\n+    }\n   }"
+  },
+  {
+    "id": "c2-github-hunk-ja",
+    "input": "@@ -41,12 +41,19 @@ export class SyncClient {\n   async push(batch: ChangeBatch): Promise<void> {\n-    await this.http.post(\"/v2/sync\", batch);\n+    let attempt = 0;\n+    // Back off exponentially, but give up after maxRetries so a dead\n+    // server does not pin the UI thread forever.\n+    while (true) {\n+      try {\n+        await this.http.post(\"/v2/sync\", batch, { timeoutMs: this.timeoutMs });\n+        return;\n+      } catch (err) {\n+        if (!isRetryable(err) || ++attempt > this.maxRetries) throw err;\n+        await sleep(Math.min(30_000, 2 ** attempt * 250) + jitter());\n+      }\n+    }\n   }",
+    "native": "ja",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": "@@ -41,12 +41,19 @@ export class SyncClient {\n   async push(batch: ChangeBatch): Promise<void> {\n-    await this.http.post(\"/v2/sync\", batch);\n+    let attempt = 0;\n+    // Back off exponentially, but give up after maxRetries so a dead\n+    // server does not pin the UI thread forever.\n+    while (true) {\n+      try {\n+        await this.http.post(\"/v2/sync\", batch, { timeoutMs: this.timeoutMs });\n+        return;\n+      } catch (err) {\n+        if (!isRetryable(err) || ++attempt > this.maxRetries) throw err;\n+        await sleep(Math.min(30_000, 2 ** attempt * 250) + jitter());\n+      }\n+    }\n   }"
+  },
+  {
+    "id": "c3-ide-function-zh-Hans",
+    "input": "def prorate_refund(sub: Subscription, cancelled_at: datetime) -> Decimal:\n    \"\"\"Return the unused part of the current period, rounded down to the cent.\n\n    Trials are never refunded. Annual plans bought before the 2025 price\n    change keep their legacy rounding (half-up) so old invoices still match.\n    \"\"\"\n    if sub.is_trial:\n        return Decimal(\"0\")\n    used = (cancelled_at - sub.period_start) / (sub.period_end - sub.period_start)\n    amount = sub.amount * (1 - Decimal(str(used)))\n    mode = ROUND_HALF_UP if sub.legacy_rounding else ROUND_DOWN\n    return amount.quantize(Decimal(\"0.01\"), rounding=mode)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "def prorate_refund(sub: Subscription, cancelled_at: datetime) -> Decimal:\n    \"\"\"Return the unused part of the current period, rounded down to the cent.\n\n    Trials are never refunded. Annual plans bought before the 2025 price\n    change keep their legacy rounding (half-up) so old invoices still match.\n    \"\"\"\n    if sub.is_trial:\n        return Decimal(\"0\")\n    used = (cancelled_at - sub.period_start) / (sub.period_end - sub.period_start)\n    amount = sub.amount * (1 - Decimal(str(used)))\n    mode = ROUND_HALF_UP if sub.legacy_rounding else ROUND_DOWN\n    return amount.quantize(Decimal(\"0.01\"), rounding=mode)"
+  },
+  {
+    "id": "c4-zh-comments-zh-Hans",
+    "input": "// 先按租户加锁，避免同一租户的两个回调同时扣减额度\nmu := s.locks.For(tenantID)\nmu.Lock()\ndefer mu.Unlock()\n\nquota, err := s.repo.GetQuota(ctx, tenantID)\nif err != nil {\n    return fmt.Errorf(\"get quota: %w\", err)\n}\n// 额度不足时直接拒绝，不进入重试队列\nif quota.Remaining < req.Cost {\n    return ErrQuotaExceeded\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "// 先按租户加锁，避免同一租户的两个回调同时扣减额度\nmu := s.locks.For(tenantID)\nmu.Lock()\ndefer mu.Unlock()\n\nquota, err := s.repo.GetQuota(ctx, tenantID)\nif err != nil {\n    return fmt.Errorf(\"get quota: %w\", err)\n}\n// 额度不足时直接拒绝，不进入重试队列\nif quota.Remaining < req.Cost {\n    return ErrQuotaExceeded\n}"
+  },
+  {
+    "id": "c5-terminal-yaml-zh-Hans",
+    "input": "diff --git a/deploy/worker.yaml b/deploy/worker.yaml\nindex 3f2a1c9..8b7d0e4 100644\n--- a/deploy/worker.yaml\n+++ b/deploy/worker.yaml\n@@ -18,9 +18,12 @@ spec:\n       containers:\n         - name: worker\n           resources:\n-            limits:\n-              memory: 512Mi\n+            requests:\n+              memory: 768Mi\n+              cpu: 250m\n+            limits:\n+              memory: 1Gi\n           env:\n-            - name: QUEUE_CONCURRENCY\n-              value: \"16\"\n+            - name: QUEUE_CONCURRENCY\n+              value: \"8\"",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": false,
+    "expected": "diff --git a/deploy/worker.yaml b/deploy/worker.yaml\nindex 3f2a1c9..8b7d0e4 100644\n--- a/deploy/worker.yaml\n+++ b/deploy/worker.yaml\n@@ -18,9 +18,12 @@ spec:\n       containers:\n         - name: worker\n           resources:\n-            limits:\n-              memory: 512Mi\n+            requests:\n+              memory: 768Mi\n+              cpu: 250m\n+            limits:\n+              memory: 1Gi\n           env:\n-            - name: QUEUE_CONCURRENCY\n-              value: \"16\"\n+            - name: QUEUE_CONCURRENCY\n+              value: \"8\""
+  },
+  {
+    "id": "c6-review-comment-zh-Hans",
+    "input": "nit: `retryCount` is never reset after a successful sync, so after three transient failures we'll stop retrying for the rest of the session. Can we reset it in `onSuccess` and add a test for the reset path? Otherwise LGTM once CI is green.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "c6-review-comment-ja",
+    "input": "nit: `retryCount` is never reset after a successful sync, so after three transient failures we'll stop retrying for the rest of the session. Can we reset it in `onSuccess` and add a test for the reset path? Otherwise LGTM once CI is green.",
+    "native": "ja",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "c7-identifier-zh-Hans",
+    "input": "AcmeVoiceAllowlistConstant.CONFIG_TYPE",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "missed",
+    "reason": "Accepted limit: a lone identifier or single-line code has too little evidence."
+  },
+  {
+    "id": "c8-sql-zh-Hans",
+    "input": "+-- Serialize allowlist edits per type so concurrent ADD/DELETE cannot lose rows.\n+SELECT id, value FROM region_config\n+ WHERE type = 'VOICE_ALLOWLIST' AND deleted = 0\n+ ORDER BY chunk_no\n+ FOR UPDATE;\n+\n+-- Values are stored in 2000-character chunks; rewrite all chunks, then soft-delete leftovers.\n+UPDATE region_config SET deleted = 1 WHERE type = 'VOICE_ALLOWLIST' AND chunk_no > :lastChunk;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": "+-- Serialize allowlist edits per type so concurrent ADD/DELETE cannot lose rows.\n+SELECT id, value FROM region_config\n+ WHERE type = 'VOICE_ALLOWLIST' AND deleted = 0\n+ ORDER BY chunk_no\n+ FOR UPDATE;\n+\n+-- Values are stored in 2000-character chunks; rewrite all chunks, then soft-delete leftovers.\n+UPDATE region_config SET deleted = 1 WHERE type = 'VOICE_ALLOWLIST' AND chunk_no > :lastChunk;"
+  },
+  {
+    "id": "c9-table-diff-zh-Hans",
+    "input": "@@ -10,5 +10,6 @@ ## Options\n | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": "@@ -10,5 +10,6 @@ ## Options\n | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |"
+  },
+  {
+    "id": "c9-table-diff-ja",
+    "input": "@@ -10,5 +10,6 @@ ## Options\n | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |",
+    "native": "ja",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": "@@ -10,5 +10,6 @@ ## Options\n | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |"
+  },
+  {
+    "id": "c10-swift-xcode-zh-Hans",
+    "input": "    /// Coalesces bursts of file events: only the last event in each 300 ms window\n    /// is delivered, so a save that touches three files triggers one rebuild.\n    func debounce(_ event: FileEvent) {\n        pending = event\n        timer?.invalidate()\n        timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in\n            guard let self, let event = self.pending else { return }\n            self.pending = nil\n            self.onEvent(event)\n        }\n    }",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "    /// Coalesces bursts of file events: only the last event in each 300 ms window\n    /// is delivered, so a save that touches three files triggers one rebuild.\n    func debounce(_ event: FileEvent) {\n        pending = event\n        timer?.invalidate()\n        timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in\n            guard let self, let event = self.pending else { return }\n            self.pending = nil\n            self.onEvent(event)\n        }\n    }"
+  },
+  {
+    "id": "s11-stacktrace-zh-Hans",
+    "input": "java.lang.IllegalStateException: Duplicate key 10023 (attempted merging values RegionConfig[id=7] and RegionConfig[id=9])\n\tat java.base/java.util.stream.Collectors.duplicateKeyException(Collectors.java:135)\n\tat java.base/java.util.stream.Collectors.lambda$uniqKeysMapAccumulator$1(Collectors.java:182)\n\tat com.acme.crm.allowlist.AllowlistManager.indexById(AllowlistManager.java:211)\n\tat com.acme.crm.allowlist.AllowlistManager.applyChanges(AllowlistManager.java:96)\n\tat com.acme.crm.allowlist.AllowlistManagerTest.addTwiceKeepsOneRow(AllowlistManagerTest.java:58)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "trace",
+    "hasProse": true,
+    "expected": "java.lang.IllegalStateException: Duplicate key 10023 (attempted merging values RegionConfig[id=7] and RegionConfig[id=9])\n\tat java.base/java.util.stream.Collectors.duplicateKeyException(Collectors.java:135)\n\tat java.base/java.util.stream.Collectors.lambda$uniqKeysMapAccumulator$1(Collectors.java:182)\n\tat com.acme.crm.allowlist.AllowlistManager.indexById(AllowlistManager.java:211)\n\tat com.acme.crm.allowlist.AllowlistManager.applyChanges(AllowlistManager.java:96)\n\tat com.acme.crm.allowlist.AllowlistManagerTest.addTwiceKeepsOneRow(AllowlistManagerTest.java:58)"
+  },
+  {
+    "id": "s12-pr-description-zh-Hans",
+    "input": "## Why\nAllowlist edits from two admins could interleave: both read the old chunks, both wrote, and the second write silently dropped the first admin's IDs.\n\n## What\n- Lock the allowlist rows with `SELECT … FOR UPDATE` inside the edit transaction.\n- Store IDs in 2000-character chunks and rewrite all chunks on every edit; leftovers are soft-deleted, then purged by the nightly job.\n- `isInVoiceAllowlist` now matches whole IDs, so `1002` no longer matches `10023`.\n\n## Risk\nEdits now serialize per type. We measured p99 edit latency going from 40 ms to 65 ms under 20 concurrent admins; reads are unaffected.\n\n## Rollout\nBehind `allowlist.chunked-storage`; enable for one region first. **Reviewers: please check the migration order in `V87__chunked_allowlist.sql`.**",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "s12-pr-description-ja",
+    "input": "## Why\nAllowlist edits from two admins could interleave: both read the old chunks, both wrote, and the second write silently dropped the first admin's IDs.\n\n## What\n- Lock the allowlist rows with `SELECT … FOR UPDATE` inside the edit transaction.\n- Store IDs in 2000-character chunks and rewrite all chunks on every edit; leftovers are soft-deleted, then purged by the nightly job.\n- `isInVoiceAllowlist` now matches whole IDs, so `1002` no longer matches `10023`.\n\n## Risk\nEdits now serialize per type. We measured p99 edit latency going from 40 ms to 65 ms under 20 concurrent admins; reads are unaffected.\n\n## Rollout\nBehind `allowlist.chunked-storage`; enable for one region first. **Reviewers: please check the migration order in `V87__chunked_allowlist.sql`.**",
+    "native": "ja",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "s13-ai-review-zh-zh-Hans",
+    "input": "高风险：2000 字符分段白名单。`applyWhitelistChanges` 在事务内对同 type 配置行加 `FOR UPDATE` 锁，串行化并发的 ADD/DELETE，防止后者用旧快照覆盖前者；但物理清理旧段放在同一事务里，段数多时锁持有时间会明显变长。",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "s14-git-log-zh-Hans",
+    "input": "9c1e2aa Raise worker memory after OOM kills\n4b77f01 Revert \"Batch acks to cut broker round-trips\"\ne02d3c4 Batch acks to cut broker round-trips\n1f9a8b2 Pin protobuf to 4.25.x until the codegen regression is fixed",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "s15-regex-zh-Hans",
+    "input": "private static final Pattern ID_LIST = Pattern.compile(\"(?<=^|,)\\\\s*(\\\\d{1,12})\\\\s*(?=,|$)\");",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "missed",
+    "reason": "Accepted limit: a lone identifier or single-line code has too little evidence."
+  },
+  {
+    "id": "s16-rust-zh-Hans",
+    "input": "pub fn longest_prefix<'a>(names: &'a [String], query: &str) -> Option<&'a str> {\n    names.iter()\n        .filter(|n| n.starts_with(query))\n        .max_by_key(|n| n.len())\n        .map(String::as_str)\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "pub fn longest_prefix<'a>(names: &'a [String], query: &str) -> Option<&'a str> {\n    names.iter()\n        .filter(|n| n.starts_with(query))\n        .max_by_key(|n| n.len())\n        .map(String::as_str)\n}"
+  },
+  {
+    "id": "s17-ocr-screenshot-zh-Hans",
+    "input": "// 额度不足时直接拒绝，不进入重试队列\nif quota.Remaining < req.Cost {\nreturn ErrQuotaExceeded\n}\nif err := s.repo.Decrement(ctx, tenantlD, req.Cost); err != nil {\nreturn fmt.Errorf(\"decrement: %w\", err)\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "// 额度不足时直接拒绝，不进入重试队列\nif quota.Remaining < req.Cost {\nreturn ErrQuotaExceeded\n}\nif err := s.repo.Decrement(ctx, tenantlD, req.Cost); err != nil {\nreturn fmt.Errorf(\"decrement: %w\", err)\n}"
+  },
+  {
+    "id": "s18-zh-comment-to-en-zh-Hans",
+    "input": "这里 retryCount 成功后没有重置，连续三次失败之后整个会话都不会再重试了。能不能在 onSuccess 里重置一下，再补一个测试？",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "s19-en-reader-zh-comments-en",
+    "input": "// 先按租户加锁，避免同一租户的两个回调同时扣减额度\nmu := s.locks.For(tenantID)\nmu.Lock()\ndefer mu.Unlock()\n// 额度不足时直接拒绝，不进入重试队列\nif quota.Remaining < req.Cost {\n    return ErrQuotaExceeded\n}",
+    "native": "en",
+    "target": "zh-Hans",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "// 先按租户加锁，避免同一租户的两个回调同时扣减额度\nmu := s.locks.For(tenantID)\nmu.Lock()\ndefer mu.Unlock()\n// 额度不足时直接拒绝，不进入重试队列\nif quota.Remaining < req.Cost {\n    return ErrQuotaExceeded\n}"
+  },
+  {
+    "id": "s20-split-view-zh-Hans",
+    "input": "41\t  async push(batch: ChangeBatch): Promise<void> {\t41\t  async push(batch: ChangeBatch): Promise<void> {\n42\t    await this.http.post(\"/v2/sync\", batch);\t42\t    let attempt = 0;\n\t\t43\t    while (true) {\n\t\t44\t      try {\n\t\t45\t        await this.http.post(\"/v2/sync\", batch, { timeoutMs: this.timeoutMs });",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "  async push(batch: ChangeBatch): Promise<void> {\t41\t  async push(batch: ChangeBatch): Promise<void> {\n    await this.http.post(\"/v2/sync\", batch);\t42\t    let attempt = 0;\n    while (true) {\n      try {\n        await this.http.post(\"/v2/sync\", batch, { timeoutMs: this.timeoutMs });"
+  },
+  {
+    "id": "t1-diff-hunk-zh-Hans",
+    "input": "@@ -10,5 +10,6 @@ ## Options\n | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": "@@ -10,5 +10,6 @@ ## Options\n | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |"
+  },
+  {
+    "id": "t1-diff-hunk-ja",
+    "input": "@@ -10,5 +10,6 @@ ## Options\n | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |",
+    "native": "ja",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": "@@ -10,5 +10,6 @@ ## Options\n | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |"
+  },
+  {
+    "id": "t2-diff-nohunk-zh-Hans",
+    "input": " | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": " | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |"
+  },
+  {
+    "id": "t2-diff-nohunk-ja",
+    "input": " | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |",
+    "native": "ja",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": " | Option  | Default | Description                  |\n |---------|---------|------------------------------|\n-| timeout | 30      | Request timeout in seconds   |\n+| timeout | 10      | Request timeout in seconds   |\n+| retries | 3       | Max attempts before failing  |\n | proxy   | none    | HTTP proxy URL               |"
+  },
+  {
+    "id": "t3-diff-gutter-zh-Hans",
+    "input": "10   | Option  | Default | Description                  |\n11   |---------|---------|------------------------------|\n12 - | timeout | 30      | Request timeout in seconds   |\n13 + | timeout | 10      | Request timeout in seconds   |\n14 + | retries | 3       | Max attempts before failing  |\n15   | proxy   | none    | HTTP proxy URL               |",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": "  | Option  | Default | Description                  |\n  |---------|---------|------------------------------|\n- | timeout | 30      | Request timeout in seconds   |\n+ | timeout | 10      | Request timeout in seconds   |\n+ | retries | 3       | Max attempts before failing  |\n  | proxy   | none    | HTTP proxy URL               |"
+  },
+  {
+    "id": "t3-diff-gutter-ja",
+    "input": "10   | Option  | Default | Description                  |\n11   |---------|---------|------------------------------|\n12 - | timeout | 30      | Request timeout in seconds   |\n13 + | timeout | 10      | Request timeout in seconds   |\n14 + | retries | 3       | Max attempts before failing  |\n15   | proxy   | none    | HTTP proxy URL               |",
+    "native": "ja",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": "  | Option  | Default | Description                  |\n  |---------|---------|------------------------------|\n- | timeout | 30      | Request timeout in seconds   |\n+ | timeout | 10      | Request timeout in seconds   |\n+ | retries | 3       | Max attempts before failing  |\n  | proxy   | none    | HTTP proxy URL               |"
+  },
+  {
+    "id": "t4-ascii-grid-zh-Hans",
+    "input": "+---------+---------+------------------------------+\n| Option  | Default | Description                  |\n+---------+---------+------------------------------+\n| timeout | 10      | Request timeout in seconds   |\n| retries | 3       | Max attempts before failing  |\n+---------+---------+------------------------------+",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "t4-ascii-grid-ja",
+    "input": "+---------+---------+------------------------------+\n| Option  | Default | Description                  |\n+---------+---------+------------------------------+\n| timeout | 10      | Request timeout in seconds   |\n| retries | 3       | Max attempts before failing  |\n+---------+---------+------------------------------+",
+    "native": "ja",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "t5-md-table-zh-Hans",
+    "input": "| Option | Default | Description |\n|---|---|---|\n| timeout | 10 | Request timeout in seconds |\n| retries | 3 | Max attempts before failing |",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "t5-md-table-ja",
+    "input": "| Option | Default | Description |\n|---|---|---|\n| timeout | 10 | Request timeout in seconds |\n| retries | 3 | Max attempts before failing |",
+    "native": "ja",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "w1-zh-sentence-gloss-zh-Hans",
+    "input": "帮我看一下同步失败的问题，限流的时候不要立刻重试，先等一会儿。",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "w1-zh-sentence-nogloss-zh-Hans",
+    "input": "帮我看一下同步失败的问题，限流的时候不要立刻重试，先等一会儿。",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "w2-zh-short-gloss-zh-Hans",
+    "input": "限流了",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "w2-zh-short-nogloss-zh-Hans",
+    "input": "限流了",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "w3-en-caseB-gloss-zh-Hans",
+    "input": "pls check why rate limiting kicks in so early, its blocking the sync",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "w3-en-caseB-nogloss-zh-Hans",
+    "input": "pls check why rate limiting kicks in so early, its blocking the sync",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "w4-zh-list-gloss-zh-Hans",
+    "input": "明天要做：\n- 修一下限流\n- 加重试",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "w4-zh-list-nogloss-zh-Hans",
+    "input": "明天要做：\n- 修一下限流\n- 加重试",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "w5-zh-colon-gloss-zh-Hans",
+    "input": "这些地方的说法要统一一下：限流、重试",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "w5-zh-colon-nogloss-zh-Hans",
+    "input": "这些地方的说法要统一一下：限流、重试",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q1-para-quick-gloss-zh-Hans",
+    "input": "Sync keeps failing because rate limiting kicks in after the third retry.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q1-para-quick-nogloss-zh-Hans",
+    "input": "Sync keeps failing because rate limiting kicks in after the third retry.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q1-para-translate-gloss-zh-Hans",
+    "input": "Sync keeps failing because rate limiting kicks in after the third retry.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q1-para-translate-nogloss-zh-Hans",
+    "input": "Sync keeps failing because rate limiting kicks in after the third retry.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q2-list-quick-gloss-zh-Hans",
+    "input": "Decisions for you:\n- Retry on rate limiting, or fail fast?\n- The wording of the banner.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q2-list-quick-nogloss-zh-Hans",
+    "input": "Decisions for you:\n- Retry on rate limiting, or fail fast?\n- The wording of the banner.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q2-list-translate-gloss-zh-Hans",
+    "input": "Decisions for you:\n- Retry on rate limiting, or fail fast?\n- The wording of the banner.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q2-list-translate-nogloss-zh-Hans",
+    "input": "Decisions for you:\n- Retry on rate limiting, or fail fast?\n- The wording of the banner.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q3-short-quick-gloss-zh-Hans",
+    "input": "Disk: only the final build and the preview are kept (about 74 MB). Older versions were removed.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q3-short-quick-nogloss-zh-Hans",
+    "input": "Disk: only the final build and the preview are kept (about 74 MB). Older versions were removed.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q3-short-translate-gloss-zh-Hans",
+    "input": "Disk: only the final build and the preview are kept (about 74 MB). Older versions were removed.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "q3-short-translate-nogloss-zh-Hans",
+    "input": "Disk: only the final build and the preview are kept (about 74 MB). Older versions were removed.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "json",
+    "input": "{\n  \"enabled\": true,\n  \"message\": \"Please try again\"\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "{\n  \"enabled\": true,\n  \"message\": \"Please try again\"\n}"
+  },
+  {
+    "id": "swift",
+    "input": "struct Parcel {\n  let count: Int\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "struct Parcel {\n  let count: Int\n}"
+  },
+  {
+    "id": "rust",
+    "input": "fn count(items: &[u8]) -> usize {\n    items.len()\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "fn count(items: &[u8]) -> usize {\n    items.len()\n}"
+  },
+  {
+    "id": "go",
+    "input": "func count(items []int) int {\n    return len(items)\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "func count(items []int) int {\n    return len(items)\n}"
+  },
+  {
+    "id": "sql",
+    "input": "-- Add the lookup index\nCREATE INDEX parcel_key ON parcels (key);\nALTER TABLE parcels ADD COLUMN active BOOLEAN;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "-- Add the lookup index\nCREATE INDEX parcel_key ON parcels (key);\nALTER TABLE parcels ADD COLUMN active BOOLEAN;"
+  },
+  {
+    "id": "dockerfile",
+    "input": "FROM alpine:3.20\nWORKDIR /srv\nCOPY . .\nRUN make build\nCMD [\"./parcel\"]",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "FROM alpine:3.20\nWORKDIR /srv\nCOPY . .\nRUN make build\nCMD [\"./parcel\"]"
+  },
+  {
+    "id": "java-trace",
+    "input": "IllegalStateException: Parcel is missing\n  at demo.Store.read(Store.java:12)\n  at demo.Main.run(Main.java:9)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "trace",
+    "hasProse": true,
+    "expected": "IllegalStateException: Parcel is missing\n  at demo.Store.read(Store.java:12)\n  at demo.Main.run(Main.java:9)"
+  },
+  {
+    "id": "python-trace",
+    "input": "Traceback (most recent call last):\n  File \"parcel.py\", line 12, in read\n    raise ValueError(\"Parcel is missing\")\nValueError: Parcel is missing",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "trace",
+    "hasProse": true,
+    "expected": "Traceback (most recent call last):\n  File \"parcel.py\", line 12, in read\n    raise ValueError(\"Parcel is missing\")\nValueError: Parcel is missing"
+  },
+  {
+    "id": "go-trace",
+    "input": "panic: parcel is missing\nmain.read()\n  /demo/parcel.go:12 +0x40\nmain.main()\n  /demo/main.go:9 +0x20",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "trace",
+    "hasProse": true,
+    "expected": "panic: parcel is missing\nmain.read()\n  /demo/parcel.go:12 +0x40\nmain.main()\n  /demo/main.go:9 +0x20"
+  },
+  {
+    "id": "js-trace",
+    "input": "Error: Parcel is missing\n  at read (/demo/parcel.js:12:3)\n  at /demo/main.js:9:2",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "trace",
+    "hasProse": true,
+    "expected": "Error: Parcel is missing\n  at read (/demo/parcel.js:12:3)\n  at /demo/main.js:9:2"
+  },
+  {
+    "id": "fenced",
+    "input": "```swift\nlet count = 1\nprint(count)\n```",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "```swift\nlet count = 1\nprint(count)\n```"
+  },
+  {
+    "id": "two-columns",
+    "input": "10 20 -let count = 1\n11 21 +let count = 2",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": false,
+    "expected": "-let count = 1\n+let count = 2"
+  },
+  {
+    "id": "han-string",
+    "input": "let message = \"文件不存在\"\nprint(message)",
+    "native": "en",
+    "target": "zh-Hans",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "let message = \"文件不存在\"\nprint(message)"
+  },
+  {
+    "id": "kana-string",
+    "input": "let message = \"ファイルがありません\"\nprint(message)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "let message = \"ファイルがありません\"\nprint(message)"
+  },
+  {
+    "id": "hangul-string",
+    "input": "let message = \"파일없음\"\nprint(message)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "let message = \"파일없음\"\nprint(message)"
+  },
+  {
+    "id": "native-han-string",
+    "input": "let message = \"文件不存在\"\nprint(message)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "let message = \"文件不存在\"\nprint(message)"
+  },
+  {
+    "id": "native-kana-string",
+    "input": "let message = \"ファイルがありません\"\nprint(message)",
+    "native": "ja",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "let message = \"ファイルがありません\"\nprint(message)"
+  },
+  {
+    "id": "native-hangul-string",
+    "input": "let message = \"파일없음\"\nprint(message)",
+    "native": "ko",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "let message = \"파일없음\"\nprint(message)"
+  },
+  {
+    "id": "native-comments",
+    "input": "// 文件不存在，需要退出\nlet count = 1\nprint(count)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "// 文件不存在，需要退出\nlet count = 1\nprint(count)"
+  },
+  {
+    "id": "mixed-comments",
+    "input": "// 文件不存在，需要退出\n// Please try again\nlet count = 1",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "// 文件不存在，需要退出\n// Please try again\nlet count = 1"
+  },
+  {
+    "id": "minus-list",
+    "input": "- The change is ready for review.\n- We should check the callers.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "plus-list",
+    "input": "+ The change is ready for review.\n+ We should check the callers.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "numbered-list",
+    "input": "1. Check the caller.\n2. Run the tests.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "nit",
+    "input": "nit: this is hard to read\nCould we use a clearer name?",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "note",
+    "input": "Note: the request is retried.\nThe cache is kept for a day.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "inline-code",
+    "input": "The call to `load()` is safe because it is cached.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "pr-fence",
+    "input": "This change caches the value for the caller.\n```swift\nlet count = 1\nprint(count)\n```\nThe old path is still supported.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "logs",
+    "input": "2026-01-01 INFO: Request completed in 3 ms\n2026-01-01 WARN: Parcel is missing",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "help",
+    "input": "Usage: parcel [options]\n  --help     Show this help\n  --count N  Number of items",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "changelog",
+    "input": "## Changes\n- Added a cache for the caller.\n- Fixed the retry loop.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "email",
+    "input": "> The request is ready for review.\n> Could you check the caller?",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "zh-requirement",
+    "input": "需要保留用户的选择。\n失败时应该显示错误消息。",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "zh-list",
+    "input": "要求：\n- 缓存：只保留一天\n- 重试：最多三次",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "code-like-prose",
+    "input": "This is the call to load() and the value is cached.\nWe return it to the caller because it is safe.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "bare-numbered-prose",
+    "input": "1 This is the first sentence.\n2 This is the second sentence.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "single-line",
+    "input": "let value = 1",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "missed",
+    "reason": "Accepted limit: Single-line code has too little evidence."
+  },
+  {
+    "id": "identifier",
+    "input": "ParcelStore",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "missed",
+    "reason": "Accepted limit: A lone identifier has too little evidence."
+  },
+  {
+    "id": "yaml",
+    "input": "enabled: true\nname: parcel\nretries: 3",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "missed",
+    "reason": "Accepted limit: YAML overlaps prose labels."
+  },
+  {
+    "id": "ocr-lost-indent",
+    "input": "parcel.items\nparcel.count",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "missed",
+    "reason": "Accepted limit: an OCR-flattened expression-only snippet lacks remaining syntax evidence."
+  },
+  {
+    "id": "minus-inline-calls",
+    "input": "- Call load().\n- Call save().",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "prose-calls",
+    "input": "Use load().\nUse save().",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "plus-inline-calls",
+    "input": "+ Call load().\n+ Call save().",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-bullet-issues",
+    "input": "- Fix memory leak in parser (#123)\n- Add retry option to sync (#124)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-meeting",
+    "input": "Meeting moved to Friday (3pm)\nBring your laptop (charged)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-address",
+    "input": "Acme Corp,\n500 Market St,\nSan Francisco, CA",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-keyword-colons",
+    "input": "for now: skip the cache\nif it fails: retry once",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-changelog",
+    "input": "## What's Changed\n- Fix crash on launch (#12)\n- Add dark mode (#13)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-shopping",
+    "input": "Milk, eggs, bread,\napples (green),\ncoffee",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-bullet-parens",
+    "input": "- Fix crash (startup)\n- Improve performance (sync)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-greeting",
+    "input": "Hi Alice,\nThanks!",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-keyword-words",
+    "input": "let me know\nif you can",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-keyword-list",
+    "input": "- let me know\n- if you can",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-keyword-sentences",
+    "input": "let me know: this is hard to read\nif needed: use a clearer name",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-help",
+    "input": "Usage: pl explain [options] <text>\n  -t, --target <lang>   Target language (BCP 47)\n  -n, --native <lang>   Native language (BCP 47)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-log-parens",
+    "input": "2026-12-06 10:00:01 INFO Starting server (port 8080)\n2026-12-06 10:00:02 INFO Connected to database",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-log-assignments",
+    "input": "2026-12-06T10:00:01Z INFO request completed status=200\n2026-12-06T10:00:02Z WARN retrying upstream attempt=2",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-numbered-list",
+    "input": "1. First step (optional)\n2. Second step",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-quote",
+    "input": "> Thanks,\n> Alex",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-team",
+    "input": "Hi team,\nPlease review before merge.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-clock",
+    "input": "at 10:30 the cache expired\nat 10:31 the caller retried",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-from-clock",
+    "input": "from the store:12:in the morning",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-plus-list",
+    "input": "+ Fix crash (startup)\n+ Improve performance (sync)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-from-clocks",
+    "input": "from the store:12:in the morning\nfrom the store:13:in the evening",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-short-mixed",
+    "input": "let count = 1\nHi team,\nThanks!",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "short-prose-diff",
+    "input": "@@ -1 +1 @@\n-Request failed\n+Please try again",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": "@@ -1 +1 @@\n-Request failed\n+Please try again"
+  },
+  {
+    "id": "documentation-diff",
+    "input": "@@ -1 +1 @@\n-Install with brew.\n+Install with Homebrew or download the app.",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": true,
+    "expected": "@@ -1 +1 @@\n-Install with brew.\n+Install with Homebrew or download the app."
+  },
+  {
+    "id": "review-leading-log-fields",
+    "input": "status=200 request completed\nattempt=2 retrying upstream",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-assignment-prose",
+    "input": "result = the requested value\nstate = the current status",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-flag-with-example",
+    "input": "--target Target language\ninvoke()",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-log-level-fields",
+    "input": "INFO status=200\nWARN attempt=2",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "review-log-punctuation",
+    "input": "2026-12-06T10:00:01Z INFO payload={count:2}\n2026-12-06T10:00:02Z WARN attempt=2;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "fenced-requirement",
+    "input": "```\n导出按钮放到右上角，点击后弹出格式选择。\n默认选 CSV。\n```",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "fenced-email",
+    "input": "```\nHi Sam,\nThe release moved to Thursday.\nThanks,\nAlex\n```",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "fenced-markdown-list",
+    "input": "```markdown\n- Fix crash on launch\n- Add dark mode\n```",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-commits",
+    "input": "feat(app): add quote box\nfix(core): strip gutters\nrefactor(cli): split output",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-commit-list",
+    "input": "- feat(app): add quote box\n- fix(core): strip gutters\n- refactor(cli): split output",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-short-commits",
+    "input": "docs(readme): update\nchore(ci): bump runner",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-annotated-todo",
+    "input": "TODO(alex): call the vendor\nTODO(sam): book the room",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-steps",
+    "input": "Step(1): open the box\nStep(2): plug it in",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-api-colons",
+    "input": "load(): reads the config\nsave(): writes the config",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-api-dashes",
+    "input": "load() - reads the file\nsave() - writes it",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-semicolon-tasks",
+    "input": "Fix login bug;\nUpdate docs;\nDeploy Friday;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-semicolon-recipe",
+    "input": "Preheat oven to 180C;\nWhisk eggs and sugar;\nFold in flour;\nBake 25 minutes;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-semicolon-status",
+    "input": "yesterday: fixed login;\ntoday: docs;\nblockers: none;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-semicolon-contract",
+    "input": "(a) the buyer pays;\n(b) the seller ships;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-semicolon-fruit",
+    "input": "- apples;\n- pears;\n- milk;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-semicolon-changes",
+    "input": "- Fix startup crash;\n- Improve sync speed;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-semicolon-support",
+    "input": "Please retry;\nContact support;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-semicolon-farewell",
+    "input": "See you;\nTalk soon;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-semicolon-actions",
+    "input": "- read config;\n- start server;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-semicolon-steps",
+    "input": "First step;\nSecond step;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-return-phrases",
+    "input": "return home\nreturn later",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-return-list",
+    "input": "- return home\n- return later",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-package-phrases",
+    "input": "package arrived\nimport done",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-docker-phrases",
+    "input": "RUN nightly backups\nCOPY production configs",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-arrow-labels",
+    "input": "Login ->\nDashboard ->",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-gate-locations",
+    "input": "at Gate:12\nat Terminal:2",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-go-load",
+    "input": "func load(path string) ([]byte, error) {\n\tdata, err := os.ReadFile(path)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn data, nil\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "func load(path string) ([]byte, error) {\n\tdata, err := os.ReadFile(path)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn data, nil\n}"
+  },
+  {
+    "id": "round2-go-struct",
+    "input": "type Parcel struct {\n\tID string\n\tWeight float64\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "type Parcel struct {\n\tID string\n\tWeight float64\n}"
+  },
+  {
+    "id": "round2-python-branches",
+    "input": "if count > 10:\n    flush()\nelif count > 5:\n    warn()\nelse:\n    pass",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "if count > 10:\n    flush()\nelif count > 5:\n    warn()\nelse:\n    pass"
+  },
+  {
+    "id": "round2-python-exceptions",
+    "input": "try:\n    value = int(text)\nexcept ValueError:\n    value = 0",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "try:\n    value = int(text)\nexcept ValueError:\n    value = 0"
+  },
+  {
+    "id": "round2-python-class",
+    "input": "class Parcel:\n    def __init__(self, weight):\n        self.weight = weight",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "class Parcel:\n    def __init__(self, weight):\n        self.weight = weight"
+  },
+  {
+    "id": "round2-python-with",
+    "input": "with open(path) as f:\n    data = f.read()",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "with open(path) as f:\n    data = f.read()"
+  },
+  {
+    "id": "round2-swift-switch",
+    "input": "switch state {\ncase .idle:\n    return \"Idle\"\ncase .busy:\n    return \"Busy\"\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "switch state {\ncase .idle:\n    return \"Idle\"\ncase .busy:\n    return \"Busy\"\n}"
+  },
+  {
+    "id": "round2-swift-enum",
+    "input": "enum State {\n    case idle\n    case busy\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "enum State {\n    case idle\n    case busy\n}"
+  },
+  {
+    "id": "round2-ts-interface",
+    "input": "interface User {\n  id: string;\n  name: string;\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "interface User {\n  id: string;\n  name: string;\n}"
+  },
+  {
+    "id": "round2-rust-match",
+    "input": "match value {\n    Some(v) => v,\n    None => 0,\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "match value {\n    Some(v) => v,\n    None => 0,\n}"
+  },
+  {
+    "id": "round2-call-signatures",
+    "input": "foo(): Bar\ngetName(): string;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "foo(): Bar\ngetName(): string;"
+  },
+  {
+    "id": "round2-calls",
+    "input": "print(x)\nfetch(url).then(...)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "print(x)\nfetch(url).then(...)"
+  },
+  {
+    "id": "round2-imports",
+    "input": "import os.path\npackage com.acme.app\nimport \"fmt\"",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "import os.path\npackage com.acme.app\nimport \"fmt\""
+  },
+  {
+    "id": "round2-return-operands",
+    "input": "return nil, err\nreturn a + b",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "return nil, err\nreturn a + b"
+  },
+  {
+    "id": "round2-docker-context",
+    "input": "FROM node:20\nRUN npm ci",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "FROM node:20\nRUN npm ci"
+  },
+  {
+    "id": "round2-docker-syntax",
+    "input": "COPY ./parcel /srv/parcel\nRUN --network=none npm ci",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "COPY ./parcel /srv/parcel\nRUN --network=none npm ci"
+  },
+  {
+    "id": "round2-semicolon-tokens",
+    "input": "value = next;\nprint(value);\nparcel.weight;\nitems[0];\nindex++;\nindex--;\nParcel::build;\nparcel->weight;\n\"parcel\";\n1 + 2;\nreturn value;\nthrow err;\nbreak;\ncontinue;",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "value = next;\nprint(value);\nparcel.weight;\nitems[0];\nindex++;\nindex--;\nParcel::build;\nparcel->weight;\n\"parcel\";\n1 + 2;\nreturn value;\nthrow err;\nbreak;\ncontinue;"
+  },
+  {
+    "id": "round2-python-handlers",
+    "input": "try:\n    flush()\nexcept ValueError, TypeError as error:\n    warn()\nfinally:\n    close()",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "try:\n    flush()\nexcept ValueError, TypeError as error:\n    warn()\nfinally:\n    close()"
+  },
+  {
+    "id": "round2-switch-cases",
+    "input": "switch state {\ncase Some(value):\n    print(value)\ncase \"idle\":\n    break;\ndefault:\n    continue;\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "switch state {\ncase Some(value):\n    print(value)\ncase \"idle\":\n    break;\ndefault:\n    continue;\n}"
+  },
+  {
+    "id": "round2-numeric-call-operands",
+    "input": "100 + offset(),\n101 + offset(),",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "100 + offset(),\n101 + offset(),"
+  },
+  {
+    "id": "round2-numeric-match-operands",
+    "input": "1 => \"one\",\n2 => \"two\",\n3 => \"three\",",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "1 => \"one\",\n2 => \"two\",\n3 => \"three\","
+  },
+  {
+    "id": "round2-numeric-key-operands",
+    "input": "1: \"one\",\n2: \"two\",",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "1: \"one\",\n2: \"two\","
+  },
+  {
+    "id": "round2-git-new-file",
+    "input": "diff --git a/x.swift b/x.swift\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/x.swift\n@@ -0,0 +1,2 @@\n+let a = 1\n+let b = 2",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": false,
+    "expected": "diff --git a/x.swift b/x.swift\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/x.swift\n@@ -0,0 +1,2 @@\n+let a = 1\n+let b = 2"
+  },
+  {
+    "id": "round2-git-no-newline",
+    "input": "@@ -1 +1 @@\n-let a = 1\n+let a = 2\n\\ No newline at end of file",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": false,
+    "expected": "@@ -1 +1 @@\n-let a = 1\n+let a = 2\n\\ No newline at end of file"
+  },
+  {
+    "id": "round2-git-rename",
+    "input": "diff --git a/a.swift b/b.swift\nsimilarity index 90%\nrename from a.swift\nrename to b.swift\n--- a/a.swift\n+++ b/b.swift\n@@ -1 +1 @@\n-let a = 1\n+let a = 2",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "diff",
+    "hasProse": false,
+    "expected": "diff --git a/a.swift b/b.swift\nsimilarity index 90%\nrename from a.swift\nrename to b.swift\n--- a/a.swift\n+++ b/b.swift\n@@ -1 +1 @@\n-let a = 1\n+let a = 2"
+  },
+  {
+    "id": "round2-keyword-annotations",
+    "input": "docs(readme): update\nfeat(app): select",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-nested-api-notes",
+    "input": "load(config()): reads files\nsave(config()) - writes files",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "prose"
+  },
+  {
+    "id": "round2-object-fields",
+    "input": "const parcel = {\n  name: 'parcel',\n  id: 1,\n}",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "const parcel = {\n  name: 'parcel',\n  id: 1,\n}"
+  },
+  {
+    "id": "native-en-comments",
+    "input": "# Retry the upload after a short backoff\nfor attempt in range(3):\n    if upload(batch):\n        break\n    # Wait longer after each failure\n    time.sleep(2 ** attempt)",
+    "native": "en",
+    "target": "zh-Hans",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "# Retry the upload after a short backoff\nfor attempt in range(3):\n    if upload(batch):\n        break\n    # Wait longer after each failure\n    time.sleep(2 ** attempt)"
+  },
+  {
+    "id": "native-en-comments-latin-target",
+    "input": "# Retry the upload after a short backoff\nfor attempt in range(3):\n    if upload(batch):\n        break\n    # Wait longer after each failure\n    time.sleep(2 ** attempt)",
+    "native": "en",
+    "target": "fr",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "# Retry the upload after a short backoff\nfor attempt in range(3):\n    if upload(batch):\n        break\n    # Wait longer after each failure\n    time.sleep(2 ** attempt)"
+  },
+  {
+    "id": "native-en-comments-url",
+    "input": "# See https://example.com/docs/retry_policy for the backoff_ms rules\nfor attempt in range(3):\n    if upload(batch):\n        break\n    time.sleep(2 ** attempt)",
+    "native": "en",
+    "target": "ja",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "# See https://example.com/docs/retry_policy for the backoff_ms rules\nfor attempt in range(3):\n    if upload(batch):\n        break\n    time.sleep(2 ** attempt)"
+  },
+  {
+    "id": "native-zh-comments-ja-target",
+    "input": "// 先校验签名，失败时直接返回\nif !verify(sig, payload) {\n    return nil, ErrBadSignature\n}\n// 写入缓存，五分钟后过期\ncache.Set(key, payload, 5*time.Minute)",
+    "native": "zh-Hans",
+    "target": "ja",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "// 先校验签名，失败时直接返回\nif !verify(sig, payload) {\n    return nil, ErrBadSignature\n}\n// 写入缓存，五分钟后过期\ncache.Set(key, payload, 5*time.Minute)"
+  },
+  {
+    "id": "native-zh-comment-path",
+    "input": "// 详见 /var/log/acme/session/readme\nlet logDir = URL(fileURLWithPath: \"/var/log/acme\")\nlet files = try manager.contentsOfDirectory(at: logDir, includingPropertiesForKeys: nil)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "// 详见 /var/log/acme/session/readme\nlet logDir = URL(fileURLWithPath: \"/var/log/acme\")\nlet files = try manager.contentsOfDirectory(at: logDir, includingPropertiesForKeys: nil)"
+  },
+  {
+    "id": "native-ja-comment-zh-target",
+    "input": "// 設定を読み込んでからクライアントを作る\nconst config = loadConfig(path);\nconst client = createClient(config);",
+    "native": "ja",
+    "target": "zh-Hans",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "// 設定を読み込んでからクライアントを作る\nconst config = loadConfig(path);\nconst client = createClient(config);"
+  },
+  {
+    "id": "unknown-fr-comments-en-reader",
+    "input": "# Réessayer le téléversement après un court délai\nfor attempt in range(3):\n    if upload(batch):\n        break\n    # Attendre plus longtemps après chaque échec\n    time.sleep(2 ** attempt)",
+    "native": "en",
+    "target": "zh-Hans",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "# Réessayer le téléversement après un court délai\nfor attempt in range(3):\n    if upload(batch):\n        break\n    # Attendre plus longtemps après chaque échec\n    time.sleep(2 ** attempt)"
+  },
+  {
+    "id": "unknown-en-comments-de-reader",
+    "input": "# Retry the upload after a short backoff\nfor attempt in range(3):\n    if upload(batch):\n        break\n    # Wait longer after each failure\n    time.sleep(2 ** attempt)",
+    "native": "de",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "# Retry the upload after a short backoff\nfor attempt in range(3):\n    if upload(batch):\n        break\n    # Wait longer after each failure\n    time.sleep(2 ** attempt)"
+  },
+  {
+    "id": "unknown-kanji-comment-zh-reader",
+    "input": "// 初期化処理\nconst config = loadConfig(path);\nconst client = createClient(config);",
+    "native": "zh-Hans",
+    "target": "ja",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "// 初期化処理\nconst config = loadConfig(path);\nconst client = createClient(config);"
+  },
+  {
+    "id": "unknown-short-en-comment",
+    "input": "// Cache hit\nconst config = loadConfig(path);\nconst client = createClient(config);",
+    "native": "en",
+    "target": "zh-Hans",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "// Cache hit\nconst config = loadConfig(path);\nconst client = createClient(config);"
+  },
+  {
+    "id": "native-zh-comment-relative-path",
+    "input": "// 详见 docs/retry_policy.md 中的配置说明\nlet policy = try loadPolicy(at: path)\nlet delay = policy.delay(for: attempt)",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": false,
+    "expected": "// 详见 docs/retry_policy.md 中的配置说明\nlet policy = try loadPolicy(at: path)\nlet delay = policy.delay(for: attempt)"
+  },
+  {
+    "id": "unknown-ja-after-url-zh-reader",
+    "input": "// https://example.com/docsを参照して再試行する\nconst config = loadConfig(path);\nconst client = createClient(config);",
+    "native": "zh-Hans",
+    "target": "ja",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "// https://example.com/docsを参照して再試行する\nconst config = loadConfig(path);\nconst client = createClient(config);"
+  },
+  {
+    "id": "unknown-ja-after-windows-path-zh-reader",
+    "input": "// C:\\docs\\readme。設定を確認して再試行する\nconst config = loadConfig(path);\nconst client = createClient(config);",
+    "native": "zh-Hans",
+    "target": "ja",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "// C:\\docs\\readme。設定を確認して再試行する\nconst config = loadConfig(path);\nconst client = createClient(config);"
+  },
+  {
+    "id": "unknown-en-slash-words-zh-reader",
+    "input": "// 注意 before/after\nconst config = loadConfig(path);\nconst client = createClient(config);",
+    "native": "zh-Hans",
+    "target": "en",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "// 注意 before/after\nconst config = loadConfig(path);\nconst client = createClient(config);"
+  },
+  {
+    "id": "unknown-zh-in-en-comment-en-reader",
+    "input": "# Retry the upload after a short backoff\nfor attempt in range(3):\n    if upload(batch):\n        break\n    # Timeout 请求超时\n    time.sleep(2 ** attempt)",
+    "native": "en",
+    "target": "zh-Hans",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "# Retry the upload after a short backoff\nfor attempt in range(3):\n    if upload(batch):\n        break\n    # Timeout 请求超时\n    time.sleep(2 ** attempt)"
+  },
+  {
+    "id": "unknown-kana-comment-zh-reader",
+    "input": "// 先校验签名，失败时直接返回，再把结果写入缓存并记录日志\nif !verify(sig, payload) {\n    return nil, ErrBadSignature\n}\n// 再試行する\ncache.Set(key, payload, 5*time.Minute)",
+    "native": "zh-Hans",
+    "target": "ja",
+    "group": "code",
+    "kind": "source",
+    "hasProse": true,
+    "expected": "// 先校验签名，失败时直接返回，再把结果写入缓存并记录日志\nif !verify(sig, payload) {\n    return nil, ErrBadSignature\n}\n// 再試行する\ncache.Set(key, payload, 5*time.Minute)"
+  }
+]

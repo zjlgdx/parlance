@@ -64,9 +64,25 @@ public struct ExplainTranslationDisplay: Sendable, Equatable {
   public let text: String
 
   public static func decide(
-    _ snapshot: SectionsSnapshot, input: String, settings: ExplainSettings
+    _ snapshot: SectionsSnapshot, input: String, format: ExplainFormat, settings: ExplainSettings
   ) -> Self {
-    if settings.translates || ShellCommandDetector.isCommand(input) {
+    if case .code(let code) = format {
+      guard settings.translates, code.hasProse else { return Self(decided: true, text: "") }
+      for node in snapshot.sections {
+        switch node.name {
+        case "plain", "terms": return Self(decided: true, text: "")
+        case "translation":
+          guard node.isClosed else { return Self(decided: snapshot.isFinished, text: "") }
+          let copy = TranslationCopyCheck.isCopy(
+            ExplainFormat.unfenced(node.text),
+            ofFolded: TranslationCopyCheck.fold(ExplainFormat.unfenced(code.text)))
+          return Self(decided: true, text: copy ? "" : node.text)
+        default: break
+        }
+      }
+      return Self(decided: snapshot.isFinished, text: "")
+    }
+    if settings.translates || format == .command {
       return Self(
         decided: true, text: snapshot.sections.first { $0.name == "translation" }?.text ?? "")
     }
@@ -86,8 +102,9 @@ public struct ExplainTranslationDisplay: Sendable, Equatable {
         {
           return Self(decided: true, text: "")
         }
-        let pair = ExplainRunner.Commas(settings, schema: .explainQuickPlain).pair
-        let normalized = CJKPunctuation.choose(pair, for: input)?.normalizingCommas(input) ?? input
+        let pair = ExplainRunner.Punctuation(settings, schema: .explainQuickPlain, input: input)
+          .pair
+        let normalized = CJKPunctuation.choose(pair, for: input)?.normalizing(input) ?? input
         let copy = TranslationCopyCheck.isCopy(
           node.text, ofFolded: TranslationCopyCheck.fold(normalized))
         return Self(decided: true, text: copy ? "" : node.text)
@@ -110,11 +127,16 @@ public struct ExplainSections: Sendable, Equatable {
   public let terms: [Term]
   public let command: [CommandPart]?
 
-  init(snapshot: SectionsSnapshot, input: String, settings: ExplainSettings = .init()) {
+  init(
+    snapshot: SectionsSnapshot, input: String, format: ExplainFormat,
+    settings: ExplainSettings = .init()
+  ) {
     command = snapshot.sections.first { $0.name == "command" }?.children.map {
       CommandPart(section: $0, input: input)
     }
-    translation = ExplainTranslationDisplay.decide(snapshot, input: input, settings: settings).text
+    translation =
+      ExplainTranslationDisplay.decide(snapshot, input: input, format: format, settings: settings)
+      .text
     plain = snapshot.sections.first { $0.name == "plain" }?.text ?? ""
     terms = Self.terms(in: snapshot)
   }
@@ -142,7 +164,9 @@ public struct ExplainQuick: Sendable, Equatable {
   /// Available only after normal completion and structural validation.
   public var sections: ExplainSections? {
     eligibility == .eligible
-      ? ExplainSections(snapshot: snapshot, input: subject.input, settings: settings) : nil
+      ? ExplainSections(
+        snapshot: snapshot, input: subject.input, format: subject.format.using(settings),
+        settings: settings) : nil
   }
 }
 
@@ -294,7 +318,8 @@ public enum ExplainRunner {
     cancellation: LLMCancellation, glossaryStore: GlossaryStore? = nil
   ) -> AsyncThrowingStream<ExplainUpdate<ExplainQuick>, any Error> {
     quick(
-      prepared: PreparedSubject(subject: subject), settings: settings, provider: provider,
+      prepared: PreparedSubject(subject: subject, settings: settings), settings: settings,
+      provider: provider,
       cancellation: cancellation, glossaryStore: glossaryStore)
   }
 
@@ -303,10 +328,14 @@ public enum ExplainRunner {
     prepared: PreparedSubject, settings: ExplainSettings, provider: any LLMProvider,
     cancellation: LLMCancellation, glossaryStore: GlossaryStore? = nil
   ) -> AsyncThrowingStream<ExplainUpdate<ExplainQuick>, any Error> {
-    let prepared = prepared.withGlossary(glossaryStore, settings: settings)
+    let prepared = prepared.withFormatSettings(settings).withGlossary(
+      glossaryStore, settings: settings)
     let schema: SectionSchema =
-      ShellCommandDetector.isCommand(prepared.input)
-      ? .explainCommand : settings.translates ? .explainQuick : .explainQuickPlain
+      switch prepared.format {
+      case .command: .explainCommand
+      case .code: .explainCode
+      case .text: settings.translates ? .explainQuick : .explainQuickPlain
+      }
     return updates(prepared: prepared, cancellation: cancellation) { continuation in
       @Sendable func attempt(
         _ subject: PreparedSubject, token: LLMCancellation, check: TranslationCopyCheck? = nil
@@ -445,20 +474,27 @@ public enum ExplainRunner {
     return copy
   }
 
-  /// Commas in Chinese or Japanese fields (#440). Fields copied from the input (term words,
-  /// command code, document headings) keep the model's text; `<translation>` may be in either
+  /// Punctuation in Chinese or Japanese fields (#440, #482). Fields copied from the input (term
+  /// words and their IPA, command code, document headings) keep the model's text; `<translation>` may be in either
   /// language of the pair (the model picks the direction), except a command's, which the prompt
   /// keeps in the native language; every other field is in the native language.
-  struct Commas: Sendable {
+  struct Punctuation: Sendable {
     let native: CJKPunctuation?
     let pair: [CJKPunctuation]
 
-    init(_ settings: ExplainSettings?, schema: SectionSchema?) {
-      native = settings.flatMap { CJKPunctuation(language: $0.nativeLanguage) }
+    init(_ settings: ExplainSettings?, schema: SectionSchema?, input: String? = nil) {
+      // An input holding entity text keeps `&quot;` as written, like `ExplainFieldDecoder`.
+      let setsQuoteEntities = input.map { ExplainFieldDecoder(input: $0).decodesAll } ?? true
+      func punctuation(_ language: String?) -> CJKPunctuation? {
+        guard var punctuation = language.flatMap(CJKPunctuation.init(language:)) else { return nil }
+        punctuation.setsQuoteEntities = setsQuoteEntities
+        return punctuation
+      }
+      native = punctuation(settings?.nativeLanguage)
       let translation =
-        schema == .explainCommand
+        schema == .explainCommand || schema == .explainCode
         ? [settings?.nativeLanguage] : [settings?.nativeLanguage, settings?.targetLanguage]
-      pair = translation.compactMap { $0.flatMap(CJKPunctuation.init(language:)) }
+      pair = translation.compactMap(punctuation)
     }
 
     func apply(_ snapshot: SectionsSnapshot) -> SectionsSnapshot {
@@ -467,11 +503,11 @@ public enum ExplainRunner {
         var node = node
         let punctuation: CJKPunctuation? =
           switch node.name {
-          case "word", "code", "heading", "source": nil
+          case "word", "ipa", "code", "heading", "source": nil
           case "translation": CJKPunctuation.choose(pair, for: node.text)
           default: native
           }
-        if let punctuation { node.text = punctuation.normalizingCommas(node.text) }
+        if let punctuation { node.text = punctuation.normalizing(node.text) }
         node.children = node.children.map(normalized)
         return node
       }
@@ -500,9 +536,9 @@ public enum ExplainRunner {
     continuation: AsyncThrowingStream<ExplainUpdate<Result>, any Error>.Continuation,
     check: TranslationCopyCheck? = nil
   ) async -> RunnerAttempt {
-    let commas = Commas(languages, schema: schema)
+    let punctuation = Punctuation(languages, schema: schema, input: prepared?.input)
     @Sendable func filtered(_ snapshot: SectionsSnapshot) -> SectionsSnapshot {
-      commas.apply(filterTerms(snapshot, prepared: prepared, schema: schema))
+      punctuation.apply(filterTerms(snapshot, prepared: prepared, schema: schema))
     }
     @Sendable func forward(_ snapshot: SectionsSnapshot) {
       continuation.yield(.sections(filtered(snapshot)))

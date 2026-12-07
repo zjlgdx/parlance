@@ -144,6 +144,7 @@ public enum RewriteRunner {
     // version, so it is left out of every view when the two settings name one written language.
     let gloss = !LanguageCatalog.sameWrittenLanguage(
       settings.targetLanguage, settings.nativeLanguage)
+    let punctuation = CJKPunctuation(language: settings.nativeLanguage)
     let request = LLMRequest(
       messages: [
         LLMMessage(
@@ -165,13 +166,14 @@ public enum RewriteRunner {
           .sections(
             restored(
               retainingAlternatives($0), protection: protection, inputCase: inputCase,
-              gloss: gloss)))
+              gloss: gloss, punctuation: punctuation)))
       },
       retrying: { continuation.yield(.retrying(after: $0, cause: $1)) })
     let snapshot = retainingAlternatives(attempt.snapshot)
     let eligibility = attempt.eligibility
     let display = restored(
-      snapshot, protection: protection, inputCase: inputCase, gloss: gloss)
+      snapshot, protection: protection, inputCase: inputCase, gloss: gloss,
+      punctuation: punctuation)
     let altCount = snapshot.sections.first { $0.name == "alts" }?.children.count ?? 0
     var result = RewriteResult(
       snapshot: display, sections: nil, usage: attempt.usage, bestEligibility: eligibility,
@@ -202,15 +204,19 @@ public enum RewriteRunner {
     return snapshot
   }
 
+  /// `punctuation` is the native language's (#482): gloss, notes and fixes are written in it.
+  /// best and each alternative's text are the versions to paste and keep the model's text.
   private static func restored(
-    _ snapshot: SectionsSnapshot, protection: ProtectedInput, inputCase: RewriteCase, gloss: Bool
+    _ snapshot: SectionsSnapshot, protection: ProtectedInput, inputCase: RewriteCase, gloss: Bool,
+    punctuation: CJKPunctuation?
   ) -> SectionsSnapshot {
     func restore(_ node: SectionNode) -> SectionNode? {
       var node = node
       node.text = protection.restore(node.text)
       // Auxiliary fields are display-only; omit invented tokens from streaming views too.
-      if ["gloss", "note", "fix"].contains(node.name), protection.containsUnknownToken(node.text) {
-        return nil
+      if ["gloss", "note", "fix"].contains(node.name) {
+        if protection.containsUnknownToken(node.text) { return nil }
+        if let punctuation { node.text = punctuation.normalizing(node.text) }
       }
       node.children = node.children.compactMap(restore)
       return node

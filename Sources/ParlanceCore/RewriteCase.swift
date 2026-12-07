@@ -60,6 +60,17 @@ public enum RewriteCase: Sendable, Equatable {
       ? .translate : .polish
   }
 
+  /// Whether the recognizer names `language` as the language of `text` with the same confidence
+  /// `classify` asks of the native language. False when it does not know the language.
+  static func isRecognized(_ text: String, as language: String) -> Bool {
+    guard let expected = recognizerLanguage(Locale.Language(identifier: language)) else {
+      return false
+    }
+    let recognizer = NLLanguageRecognizer()
+    recognizer.processString(text)
+    return (recognizer.languageHypotheses(withMaximum: 1)[expected] ?? 0) >= 0.9
+  }
+
   private static func recognizerLanguage(_ language: Locale.Language) -> NLLanguage? {
     guard let code = language.languageCode?.identifier else { return nil }
     if code == "zh" {

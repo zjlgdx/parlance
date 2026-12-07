@@ -31,7 +31,10 @@ struct ExplainSourceTests {
       subject: ExplainSubject(
         input: "term", context: .around(before: "before", after: "after"), inputRedaction: .keep,
         source: ExplainSource(app: "Example", title: title, scope: scope)))
-    let source = title == nil || title == "" ? "Source: Example" : "Source: Example — Example title"
+    let source =
+      title == nil || title == ""
+      ? "<selected_in>Example</selected_in>"
+      : "<selected_in>Example — Example title</selected_in>"
     let scopeText =
       scope == .focusedText
       ? "from the focused text field" : "recognised from the visible window; may be partial"
@@ -39,8 +42,9 @@ struct ExplainSourceTests {
       ExplainPrompt.user(subject: subject) == """
         \(source)
 
-        Input:
+        <input>
         term
+        </input>
 
         Background before input (\(scopeText)):
         before
@@ -58,18 +62,21 @@ struct ExplainSourceTests {
         subject: ExplainSubject(
           input: "term", context: context, inputRedaction: .keep,
           source: ExplainSource(app: "Example", title: nil, scope: scope)))
-      #expect(ExplainPrompt.user(subject: subject) == "Source: Example\n\nInput:\nterm")
+      #expect(
+        ExplainPrompt.user(subject: subject)
+          == "<selected_in>Example</selected_in>\n\n<input>\nterm\n</input>"
+      )
     }
   }
 
-  @Test func cliPromptBytesStayUnchanged() {
+  @Test func cliPromptBytesMatchSnapshots() {
     let cases: [(ExplainContext?, String)] = [
       (
         .around(before: "before", after: "after"),
-        "Input:\nterm\n\nBackground before input:\nbefore\n\nBackground after input:\nafter"
+        "<input>\nterm\n</input>\n\nBackground before input:\nbefore\n\nBackground after input:\nafter"
       ),
-      (.tail("tail"), "Input:\nterm\n\nBackground context:\ntail"),
-      (nil, "Input:\nterm"),
+      (.tail("tail"), "<input>\nterm\n</input>\n\nBackground context:\ntail"),
+      (nil, "<input>\nterm\n</input>"),
     ]
     for (context, expected) in cases {
       let subject = PreparedSubject(
@@ -98,7 +105,9 @@ struct ExplainSourceTests {
     #expect(title.unicodeScalars.count == 201)
     #expect(title.hasSuffix("…"))
     #expect(
-      ExplainPrompt.user(subject: subject).hasPrefix("Source: Example App — line one  line two "))
+      ExplainPrompt.user(subject: subject).hasPrefix(
+        "<selected_in>Example App — line one  line two "
+      ))
   }
 
   @Test func clippingNeverSplitsAPlaceholderAndKeepsJoiners() throws {

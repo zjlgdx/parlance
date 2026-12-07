@@ -128,7 +128,7 @@ struct GlossaryCommandTests {
       #expect((result["terms"] as? [Any])?.isEmpty == true)
     } else {
       // No terms of the model's own: the glossary list follows the plain sentence directly.
-      #expect(cli.out == "译文\nPlain: 说明\nGlossary:\n- rate limit: 限速 (原样显示)\n")
+      #expect(cli.out == "译文\nPlain: 说明\nGlossary:\n- rate limit：限速（原样显示）\n")
     }
     #expect(try Data(contentsOf: cli.store.path) == original)
   }
@@ -145,7 +145,7 @@ struct GlossaryCommandTests {
           ["explain", "rate limit", "--doc"] + flags, tty: flags == ["--no-color"]) == 0)
       #expect(
         document.out.contains(
-          flags == ["--json"] ? "\"glossary\"" : "正文\nGlossary:\n- rate limit: 限速\n"))
+          flags == ["--json"] ? "\"glossary\"" : "正文\nGlossary:\n- rate limit：限速\n"))
     }
     let fix = GlossaryCLI(
       reply:

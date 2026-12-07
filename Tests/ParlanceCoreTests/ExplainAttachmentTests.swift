@@ -176,7 +176,7 @@ struct ExplainAttachmentTests {
       ),
     ]
     let base = ExplainPrompt.user(subject: subject)
-    #expect(base == "Input:\nrollout gate")
+    #expect(base == "<input>\nrollout gate\n</input>")
     for (attachment, suffix) in cases {
       #expect(ExplainPrompt.user(subject: subject.with(attachment)) == base + suffix)
     }
@@ -196,7 +196,8 @@ struct ExplainAttachmentTests {
       .attaching(ExplainAttachment(name: "剪贴板", text: "attached text"))
     #expect(
       ExplainPrompt.user(subject: none)
-        == "Source: Example\n\nInput:\nrollout gate\n\nAttached 剪贴板:\nattached text")
+        == "<selected_in>Example</selected_in>\n\n<input>\nrollout gate\n</input>\n\nAttached 剪贴板:\nattached text"
+    )
   }
 
   @Test func attachedPromptReachesQuickDeepAndFollowUp() {
