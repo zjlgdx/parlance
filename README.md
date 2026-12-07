@@ -6,6 +6,8 @@
 
 <p align="center">Read and write the language of coding agents.</p>
 
+<p align="center">English · <a href="README.zh-Hans.md">简体中文</a></p>
+
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#set-up">Set up</a> ·
@@ -15,7 +17,12 @@
   <a href="https://parlance.work/en/">Parlance for Mac</a>
 </p>
 
-`pl` is a free, open-source CLI for macOS: rewrite a prompt into natural wording in the language you write in, or translate and explain an agent's output in your own language, with optional context and deeper explanations. English and Chinese are only the defaults: set `target_language` and `native_language` (BCP 47 tags such as `de` or `ja`) to the languages you use. Bring your own model provider and API key.
+`pl` is a free, open-source CLI for macOS that works between you and your coding agent:
+
+- **`pl fix`** rewrites a prompt into natural wording in the language you use with your agent.
+- **`pl explain`** translates and explains the agent's output in your own language, with optional context and deeper explanations. Input can be a sentence, a shell command, code, a whole document, or the latest reply of a Claude Code, Codex or pi session.
+
+It uses two languages: the **target** language you write to agents in (default English) and your **native** language (default Chinese). Set `target_language` and `native_language` to any BCP 47 tag, such as `de` or `ja`. Bring your own model provider and API key.
 
 Parlance for Mac is a separate paid, proprietary app on the same core: global shortcuts in any app, floating panels that paste the result back into the field you were typing in, and explanations of on-screen text you cannot select. See [parlance.work](https://parlance.work/en/).
 
@@ -26,51 +33,103 @@ brew install zjlgdx/tap/parlance
 pl --version
 ```
 
-Installation builds from source. It requires **macOS 15.6 or later** and **Xcode or Command Line Tools 26.0 or later** (Swift 6.2+). Before macOS 26.2, use **26.0–26.3**. There is no prebuilt bottle.
+Installation builds from source; there is no prebuilt bottle. It requires:
 
-If `pl` runs Apple's plist utility instead, a terminal opened before the install may still remember that old location: run `rehash` (zsh) or `hash -r` (bash), or open a new terminal. If it still happens, check `which pl`: Homebrew's `bin` directory must precede `/usr/bin` in `PATH`. Follow Homebrew's `brew shellenv` setup instructions for your shell.
+- **macOS 15.6 or later**
+- **Xcode or Command Line Tools 26.0 or later** (Swift 6.2+). Before macOS 26.2, use **26.0–26.3**.
+
+> [!NOTE]
+> If `pl` runs Apple's plist utility instead, a terminal opened before the install may still remember that old location: run `rehash` (zsh) or `hash -r` (bash), or open a new terminal. If it still happens, check `which pl`: Homebrew's `bin` directory must precede `/usr/bin` in `PATH`. Follow Homebrew's `brew shellenv` setup instructions for your shell.
 
 ## Set up
 
-Store a key in Keychain from an interactive terminal; `auth set` reads it without echo and does not send a verification request:
+1. **Store an API key** in Keychain, from an interactive terminal. `auth set` reads the key without echo and does not send a verification request.
 
-```bash
-pl auth set --provider deepseek
-pl auth status --provider deepseek
-pl config path
-pl config show
-```
+   ```bash
+   pl auth set --provider deepseek
+   pl auth status --provider deepseek
+   ```
 
-Create the file printed by `pl config path` to select a provider and languages. `pl` does not write that file:
+2. **Create the configuration file** at the path `pl config path` prints, to select a provider and languages. `pl` does not write that file.
 
-```toml
-provider = "deepseek"
-target_language = "en"
-native_language = "zh-Hans"
-tone = "agent"
-```
+   ```bash
+   pl config path
+   ```
 
-Provider IDs are `deepseek`, `gemini`, `openai`, `claude`, and `compatible`. For `compatible`, configure `base_url` and `model` under `[providers.compatible]`. Command-line options override configuration. `auth status` and `config show` report key sources without displaying keys or executing key helpers.
+   ```toml
+   provider = "deepseek"
+   target_language = "en"
+   native_language = "zh-Hans"
+   tone = "agent"
+   ```
+
+   Provider IDs are `deepseek`, `gemini`, `openai`, `claude`, and `compatible`. For `compatible`, configure `base_url` and `model` under `[providers.compatible]`.
+
+3. **Check** what `pl` will use:
+
+   ```bash
+   pl config show
+   ```
+
+Command-line options override configuration. `auth status` and `config show` report key sources without displaying keys or executing key helpers.
 
 ## Use
 
-### Commands
+### Rewrite with `pl fix`
 
 ```bash
-pl fix "帮我把这个函数拆开，太长了"
+pl fix "帮我把这个函数拆开，太长了"                           # into your target language
 pl fix "make this clearer" --tone casual --target en --native zh-Hans
-pl fix "I has three branch to merge" --mode correct   # fix mistakes only
-printf '%s\n' 'please split this function' | pl fix - --json
+pl fix "I has three branch to merge" --mode correct           # fix mistakes only
+printf '%s\n' 'please split this function' | pl fix - --json  # from stdin, as JSON
+```
+
+- `--tone agent` (the default) writes concise, imperative instructions for a coding agent; `--tone casual` writes everyday wording.
+- `--mode polish` (the default) rewrites the input; `--mode correct` fixes only spelling, grammar and wrong words in text already in the target language (other input is translated). In our evaluation it met the scoring bar only on `gemini-3.8-flash`.
+- `--formality formal|informal` (or top-level `formality` in `config.toml`, default `formal`) applies only with `--tone casual`, for a target language that marks formality in its grammar (such as German, French, Spanish, Japanese or Korean), when the input is not already in the target language.
+
+### Explain with `pl explain`
+
+```bash
 pl explain "connection pool exhausted" --target zh-Hans
 pl explain "connection pool exhausted" --context agent-output.txt --deep vocab --deep domain
 pl explain 'git rebase -i --autosquash origin/main'   # a shell command, part by part
-pl explain --doc < plan.md                      # a whole document, section by section
-pl explain --session claude                     # explain the latest completed reply here
-pl explain --session codex "one-sided skip"     # look up a phrase in the session
-pl session watch codex   # a short digest of each new reply, in an adjacent terminal
+pl explain --doc < plan.md                            # a whole document, section by section
 pl explain < agent-output.txt
-pl explain "connection pool exhausted" --show-sent
+pl explain "connection pool exhausted" --show-sent    # also print what is sent
 ```
+
+- **Shell commands** are explained part by part: each command, option, pipe and redirection, with side effects marked.
+- **Code, diffs and stack traces** spanning several lines get a code format: the translation covers only comments, strings and other text not already in your native language, and is left out when there is none; the explanation is written for someone reviewing the code.
+- **Documents**: `--doc` explains up to 60,000 characters: a short gist, what it asks you to decide or do, then each section. Without `--doc`, input over 20,000 characters is refused. `--doc` cannot be combined with `--deep` or with a `--session` lookup phrase.
+- **Context and depth**: `--context <file>` (or `-` for stdin) adds background; repeatable `--deep vocab|domain` adds vocabulary and domain sections. Input text and context cannot both consume stdin.
+
+With `compatible`, including local models, the server decides the context window and some servers cut longer input without an error: set your model's context length large enough to hold the whole document.
+
+### Follow a Claude Code, Codex or pi session
+
+```bash
+pl explain --session claude                   # explain the latest completed reply here
+pl explain --session codex "one-sided skip"   # look up a phrase in the session
+pl explain --doc --session claude             # a long latest reply, as a document
+pl session watch codex                        # digest each new reply, in a terminal beside the agent
+```
+
+`--session claude|codex|pi[:ID]` picks the session; `--session` and `--context` cannot be combined. `pl session watch` prints a short digest by default; `--full` prints the full translation.
+
+### Common options
+
+| Option | Effect |
+|---|---|
+| `--target`, `--native` | Target and native language (BCP 47) for this run |
+| `--provider`, `--model` | Provider ID and model ID |
+| `--json` | Write one JSON object |
+| `--show-sent` | Print on stderr what is sent to the provider |
+| `--no-glossary` | Do not read or send the glossary |
+| `--no-color` | Disable color |
+| `--verbose` | Write request metadata to stderr |
+
+`fix` and `explain` accept all of these and take text arguments or stdin; `session watch` accepts them all except `--json`.
 
 ### Glossary
 
@@ -82,23 +141,27 @@ pl glossary list --json
 pl glossary remove "backpressure"
 pl glossary export --anki > glossary.tsv
 pl glossary path
-pl fix --show-sent "处理背压"
+pl fix --show-sent "处理背压"          # shows which entries were sent
 pl explain --no-glossary "backpressure"
 ```
 
-`fix`, `explain`, and `session watch` accept `--no-glossary`; set top-level `glossary = false` in `config.toml` to disable it by default. Neither `fix` nor `explain` adds entries automatically. The glossary path is fixed under your home directory and does not follow `XDG_CONFIG_HOME`. Anki export includes only the current language pair. Each row carries a stable ID in Anki's GUID column; Anki's import documentation says it uses this ID to update an existing note instead of adding a duplicate. Known limitation: language pairs that use the same script (such as English and French) match only on the target-language side.
-
-### Options
-
-Both commands accept text arguments or stdin, plus `--target`, `--native`, `--provider`, `--model`, `--json`, `--show-sent`, `--no-glossary`, `--no-color`, and `--verbose`. `fix` adds `--tone agent|casual`, `--formality formal|informal` and `--mode polish|correct`. `--formality` (or top-level `formality` in `config.toml`, default `formal`) applies only with `--tone casual`, for a target language that marks formality in its grammar (such as German, French, Spanish, Japanese or Korean), when the input is not already in the target language. With `--mode`, `correct` fixes only spelling, grammar and wrong words in text already in the target language, and in our evaluation met the scoring bar only on `gemini-3.8-flash`. `explain` adds `--session claude|codex|pi[:ID]`, `--context <file>` (or `-` for stdin), repeatable `--deep vocab|domain`, and `--doc`. Input text and context cannot both consume stdin. `--session` and `--context` cannot be combined.
-
-### Shell commands, code and documents
-
-When the input looks like a shell command, `explain` goes through it part by part: each command, option, pipe and redirection, with side effects marked. Multi-line code, diffs and stack traces get a code format: the translation covers only comments, strings and other text not already in your native language, and is left out when there is none; the explanation is written for someone reviewing the code. `--doc` explains a whole document of up to 60,000 characters: a short gist, what it asks you to decide or do, then each section. Without `--doc`, input over 20,000 characters is refused. `--doc` cannot be combined with `--deep` or with a `--session` lookup phrase; `pl explain --doc --session claude` explains a long latest reply. With `compatible`, including local models, the server decides the context window and some servers cut longer input without an error: set your model's context length large enough to hold the whole document.
+- `fix`, `explain`, and `session watch` accept `--no-glossary`; set top-level `glossary = false` in `config.toml` to disable it by default.
+- Neither `fix` nor `explain` adds entries automatically.
+- The glossary path is fixed under your home directory and does not follow `XDG_CONFIG_HOME`.
+- Anki export includes only the current language pair. Each row carries a stable ID in Anki's GUID column; Anki's import documentation says it uses this ID to update an existing note instead of adding a duplicate.
+- Known limitation: language pairs that use the same script (such as English and French) match only on the target-language side.
 
 ### Models
 
-Each built-in model starts with a recommended reasoning effort and thinking setting. To change them, set `effort` (`minimal` to `max`), `thinking` (`on` or `off`), or `first_text_timeout` (seconds, 1–110, default 30) in the configuration file, at the top level or under `[models."<model id>"]`, or pass `--effort`, `--thinking`, or `--first-text-timeout` for one run. Accepted values depend on the model; `pl` reports an unsupported combination when the configuration loads, and `pl config show` prints the effective values.
+Each built-in model starts with a recommended reasoning effort and thinking setting. Change these, or the first-text timeout, in the configuration file, at the top level or under `[models."<model id>"]`, or for one run on the command line:
+
+| Setting | Option | Values |
+|---|---|---|
+| `effort` | `--effort` | `minimal` to `max` |
+| `thinking` | `--thinking` | `on` or `off` |
+| `first_text_timeout` | `--first-text-timeout` | seconds, 1–110, default 30 |
+
+Accepted values depend on the model; `pl` reports an unsupported combination when the configuration loads, and `pl config show` prints the effective values.
 
 ### Protected text and output
 
@@ -126,14 +189,17 @@ Answer `y` to add the marketplace, or add it first with `/plugin marketplace add
 
 ## Privacy
 
-- Your glossary is a local file (`~/.config/parlance/glossary.jsonl`) holding only entries you save. Only entries matching the text you explain or rewrite are sent with the request. Use `--show-sent` on `pl explain` or `pl fix` to see which entries were sent. Turn it off with `--no-glossary` or `glossary = false` in `config.toml`.
-- There is no Parlance server and no telemetry. Requests go to the provider endpoint you configure.
-- API keys come from an environment variable, macOS Keychain, or an `api_key_cmd` helper. Keys are never written to the configuration file. Noninteractive and SSH requests skip Keychain reads; use the provider's environment variable or a configured helper for those calls.
-- `pl fix` does **not** redact secrets from its input. It removes terminal escape codes, replaces protected terms with placeholders when sending, and restores those terms in the returned rewrite. Avoid submitting secrets you do not want the provider to receive.
-- `pl explain` redacts its input and context before sending. Pattern-based redaction can miss unusual formats. Use `pl explain --show-sent` to inspect the redacted text sent to the provider on stderr.
-- `pl explain --session` and `pl session watch` read local Claude Code, Codex or pi session records. It sends only question and reply text, with the same secret scrubbing; tool calls, tool results, thinking, recognized injected system text and compacted summaries are excluded. Session attachments contain at most the latest 1 MiB, cut at turn boundaries. Use `--show-sent` to inspect the actual content sent. Session paths and IDs are not sent. `pl session watch` prints a short digest by default (use `--full` for the full translation). Without a `:ID` pin it follows a session started later in the same directory and sends that session’s replies too. Watch automatically sends the latest completed reply at start and each new reply; while an explanation runs, only the newest new reply is kept.
-- While the Claude Code mod is installed and its pane is on screen (shown, not a tab behind another pane), it sends each completed reply of Claude's main conversation automatically, through `pl` with the same scrubbing and exclusions; each request also carries text from the session's earlier questions and replies. Subagent replies and interrupted turns are not sent, and the explanation is drawn only in the pane.
-- `api_key_cmd` receives no stdin; stdout and stderr are captured, and helper output is never printed. Unlock helpers that require stdin or stderr interaction before running `pl`.
+There is no Parlance server and no telemetry. Requests go to the provider endpoint you configure. Use `--show-sent` on `fix`, `explain` or `session watch` to see what is sent.
+
+- **API keys** come from an environment variable, macOS Keychain, or an `api_key_cmd` helper, and are never written to the configuration file. Noninteractive and SSH requests skip Keychain reads; use the provider's environment variable or a configured helper for those calls. `api_key_cmd` receives no stdin; its stdout and stderr are captured and never printed, so unlock helpers that require stdin or stderr interaction before running `pl`.
+- **`pl fix` does not redact secrets** from its input. It removes terminal escape codes, replaces protected terms with placeholders when sending, and restores those terms in the returned rewrite. Avoid submitting secrets you do not want the provider to receive.
+- **`pl explain` redacts** its input and context before sending. Pattern-based redaction can miss unusual formats; `--show-sent` prints the redacted text on stderr.
+- **Your glossary** is a local file (`~/.config/parlance/glossary.jsonl`) holding only entries you save. Only entries matching the text you explain or rewrite are sent with the request. Turn it off with `--no-glossary` or `glossary = false` in `config.toml`.
+- **Sessions**: `pl explain --session` and `pl session watch` read local Claude Code, Codex or pi session records and send only question and reply text, with the same secret scrubbing.
+  - Tool calls, tool results, thinking, recognized injected system text and compacted summaries are excluded. Session paths and IDs are not sent.
+  - Session attachments contain at most the latest 1 MiB, cut at turn boundaries.
+  - Watch automatically sends the latest completed reply at start and each new reply; while an explanation runs, only the newest new reply is kept. Without a `:ID` pin it follows a session started later in the same directory and sends that session’s replies too.
+- **The Claude Code mod**, while installed and its pane is on screen (shown, not a tab behind another pane), sends each completed reply of Claude's main conversation automatically, through `pl` with the same scrubbing and exclusions; each request also carries text from the session's earlier questions and replies. Subagent replies and interrupted turns are not sent, and the explanation is drawn only in the pane.
 
 ## Contribute and license
 
