@@ -236,11 +236,13 @@ struct ExplainExecution {
     _ stream: AsyncThrowingStream<ExplainUpdate<Result>, any Error>, settings: ExplainSettings
   ) async throws -> Result {
     var prepared: PreparedSubject?
+    output.settings = settings
     for try await update in stream {
       switch update {
       case .prepared(let subject):
         prepared = subject
         output.input = subject.input
+        output.format = subject.format
         output.glossary = subject.glossary
         for warning in subject.glossaryWarnings {
           if let reportGlossaryWarning {

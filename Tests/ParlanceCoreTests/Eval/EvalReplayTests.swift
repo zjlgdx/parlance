@@ -95,9 +95,11 @@ struct EvalReplayTests {
       if case .text(let chunk) = event { parser.feed(chunk) }
     }
     let protection = TermProtection.protect(recording.testCase.input)
+    // Fixes are written in the native language and take its punctuation (#482).
     let expected = (parser.finish().sections.first { $0.name == "fixes" }?.children ?? [])
       .map { protection.restore($0.text) }
       .filter { !protection.containsUnknownToken($0) }
+      .map { CJKPunctuation.normalizing($0, language: RewriteSettings().nativeLanguage) }
     let result = try await bounded {
       let provider = MockProvider(scripts: recording.attempts.map { $0.events.map(\.step) })
       for try await update in RewriteRunner.run(

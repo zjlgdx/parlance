@@ -1,8 +1,21 @@
-# Parlance
+<p align="center">
+  <img src="https://raw.githubusercontent.com/zjlgdx/parlance/main/Mascot.png" alt="Parlance parrot" width="120" height="120">
+</p>
 
-![Parlance parrot][mascot]
+<h1 align="center">Parlance</h1>
 
-Read and write the language of coding agents. `pl` is a free, open-source CLI for macOS: rewrite a prompt into natural wording in the language you write in, or translate and explain an agent's output in your own language, with optional context and deeper explanations. English and Chinese are only the defaults: set `target_language` and `native_language` (BCP 47 tags such as `de` or `ja`) to the languages you use. Bring your own model provider and API key.
+<p align="center">Read and write the language of coding agents.</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#set-up">Set up</a> ·
+  <a href="#use">Use</a> ·
+  <a href="#claude-code">Claude Code</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="https://parlance.work/en/">Parlance for Mac</a>
+</p>
+
+`pl` is a free, open-source CLI for macOS: rewrite a prompt into natural wording in the language you write in, or translate and explain an agent's output in your own language, with optional context and deeper explanations. English and Chinese are only the defaults: set `target_language` and `native_language` (BCP 47 tags such as `de` or `ja`) to the languages you use. Bring your own model provider and API key.
 
 Parlance for Mac is a separate paid, proprietary app on the same core: global shortcuts in any app, floating panels that paste the result back into the field you were typing in, and explanations of on-screen text you cannot select. See [parlance.work](https://parlance.work/en/).
 
@@ -41,6 +54,8 @@ Provider IDs are `deepseek`, `gemini`, `openai`, `claude`, and `compatible`. For
 
 ## Use
 
+### Commands
+
 ```bash
 pl fix "帮我把这个函数拆开，太长了"
 pl fix "make this clearer" --tone casual --target en --native zh-Hans
@@ -57,6 +72,8 @@ pl explain < agent-output.txt
 pl explain "connection pool exhausted" --show-sent
 ```
 
+### Glossary
+
 Save a personal glossary for consistent translations. Entries use the target and native languages in your config:
 
 ```bash
@@ -71,13 +88,23 @@ pl explain --no-glossary "backpressure"
 
 `fix`, `explain`, and `session watch` accept `--no-glossary`; set top-level `glossary = false` in `config.toml` to disable it by default. Neither `fix` nor `explain` adds entries automatically. The glossary path is fixed under your home directory and does not follow `XDG_CONFIG_HOME`. Anki export includes only the current language pair. Each row carries a stable ID in Anki's GUID column; Anki's import documentation says it uses this ID to update an existing note instead of adding a duplicate. Known limitation: language pairs that use the same script (such as English and French) match only on the target-language side.
 
+### Options
+
 Both commands accept text arguments or stdin, plus `--target`, `--native`, `--provider`, `--model`, `--json`, `--show-sent`, `--no-glossary`, `--no-color`, and `--verbose`. `fix` adds `--tone agent|casual`, `--formality formal|informal` and `--mode polish|correct`. `--formality` (or top-level `formality` in `config.toml`, default `formal`) applies only with `--tone casual`, for a target language that marks formality in its grammar (such as German, French, Spanish, Japanese or Korean), when the input is not already in the target language. With `--mode`, `correct` fixes only spelling, grammar and wrong words in text already in the target language, and in our evaluation met the scoring bar only on `gemini-3.8-flash`. `explain` adds `--session claude|codex|pi[:ID]`, `--context <file>` (or `-` for stdin), repeatable `--deep vocab|domain`, and `--doc`. Input text and context cannot both consume stdin. `--session` and `--context` cannot be combined.
 
-When the input looks like a shell command, `explain` goes through it part by part: each command, option, pipe and redirection, with side effects marked. `--doc` explains a whole document of up to 60,000 characters: a short gist, what it asks you to decide or do, then each section. Without `--doc`, input over 20,000 characters is refused. `--doc` cannot be combined with `--deep` or with a `--session` lookup phrase; `pl explain --doc --session claude` explains a long latest reply. With `compatible`, including local models, the server decides the context window and some servers cut longer input without an error: set your model's context length large enough to hold the whole document.
+### Shell commands, code and documents
+
+When the input looks like a shell command, `explain` goes through it part by part: each command, option, pipe and redirection, with side effects marked. Multi-line code, diffs and stack traces get a code format: the translation covers only comments, strings and other text not already in your native language, and is left out when there is none; the explanation is written for someone reviewing the code. `--doc` explains a whole document of up to 60,000 characters: a short gist, what it asks you to decide or do, then each section. Without `--doc`, input over 20,000 characters is refused. `--doc` cannot be combined with `--deep` or with a `--session` lookup phrase; `pl explain --doc --session claude` explains a long latest reply. With `compatible`, including local models, the server decides the context window and some servers cut longer input without an error: set your model's context length large enough to hold the whole document.
+
+### Models
 
 Each built-in model starts with a recommended reasoning effort and thinking setting. To change them, set `effort` (`minimal` to `max`), `thinking` (`on` or `off`), or `first_text_timeout` (seconds, 1–110, default 30) in the configuration file, at the top level or under `[models."<model id>"]`, or pass `--effort`, `--thinking`, or `--first-text-timeout` for one run. Accepted values depend on the model; `pl` reports an unsupported combination when the configuration loads, and `pl config show` prints the effective values.
 
+### Protected text and output
+
 Identifiers, paths, flags, URLs, and backtick-delimited text are protected during rewriting. Put ordinary words or short flags in backticks when they must remain unchanged. Piped output is emitted only after it is complete and valid; `--json` emits one structured result.
+
+### Help and completions
 
 ```bash
 pl fix --help
@@ -114,7 +141,6 @@ See [Contributing][contributing] for development and submission instructions, an
 
 The code is licensed under [GPL-3.0-or-later][license]. The Parlance name, icon, and mascot are not covered by that license; see the [Trademark policy][trademark].
 
-[mascot]: Mascot.png
 [claude-mod]: integrations/claude-code/README.md
 [contributing]: CONTRIBUTING.md
 [cla]: CLA.md

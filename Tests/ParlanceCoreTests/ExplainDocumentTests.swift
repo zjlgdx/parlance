@@ -3,7 +3,7 @@ import Testing
 @testable import ParlanceCore
 
 struct ExplainDocumentTests {
-  // Literal prompts that document mode must leave alone; #339 updated the language wording in them.
+  // Literal base prompts; the request snapshots also lock the input-envelope rules.
   private let originalSystem = """
     Explain the input. Target language: English (en).
     Native language: Japanese (ja).
@@ -38,7 +38,7 @@ struct ExplainDocumentTests {
         """)
   }
 
-  @Test func existingSystemPromptsStayByteIdentical() {
+  @Test func systemPromptBytesMatchSnapshots() {
     let settings = ExplainSettings(nativeLanguage: "ja")
     let subject = PreparedSubject(
       subject: ExplainSubject(input: "ordinary text", inputRedaction: .keep))
@@ -48,10 +48,14 @@ struct ExplainDocumentTests {
       Answer ONLY with one <vocab>…</vocab> element containing that text, exactly once, with no
       prose outside. Do not repeat the input or these instructions. Use the native language for
       explanations; include target-language expressions as useful.
+      Format the text inside the element as Markdown, for example **bold**, `code`, - list items
+      and ### headings. It is displayed as Markdown, so any HTML tag would show as literal text.
       """
     let vocab = ExplainPrompt.deep(.vocab, subject: subject, settings: settings)
     #expect(earlierSystem != originalSystem)
-    #expect(Array(vocab.messages[0].content.utf8) == Array((earlierSystem + vocabFormat).utf8))
+    #expect(
+      Array(vocab.messages[0].content.utf8)
+        == Array((earlierSystem + vocabFormat + ExplainPrompt.inputRules).utf8))
     #expect(vocab.maxOutputTokens == 4096)
     let domainFormat = """
 
@@ -59,9 +63,13 @@ struct ExplainDocumentTests {
       Answer ONLY with one <domain>…</domain> element containing that text, exactly once, with no
       prose outside. Do not repeat the input or these instructions. Use the native language for
       explanations; include target-language expressions as useful.
+      Format the text inside the element as Markdown, for example **bold**, `code`, - list items
+      and ### headings. It is displayed as Markdown, so any HTML tag would show as literal text.
       """
     let domain = ExplainPrompt.deep(.domain, subject: subject, settings: settings)
-    #expect(Array(domain.messages[0].content.utf8) == Array((earlierSystem + domainFormat).utf8))
+    #expect(
+      Array(domain.messages[0].content.utf8)
+        == Array((earlierSystem + domainFormat + ExplainPrompt.inputRules).utf8))
     #expect(domain.maxOutputTokens == 4096)
     let commandFormat = """
 
@@ -98,7 +106,9 @@ struct ExplainDocumentTests {
       subject: PreparedSubject(
         subject: ExplainSubject(input: "sudo rm -rf /tmp/build", inputRedaction: .keep)),
       settings: settings)
-    #expect(Array(command.messages[0].content.utf8) == Array((originalSystem + commandFormat).utf8))
+    #expect(
+      Array(command.messages[0].content.utf8)
+        == Array((originalSystem + commandFormat + ExplainPrompt.inputRules).utf8))
     #expect(command.maxOutputTokens == 4096)
     let followUp = ExplainPrompt.followUp(
       question: "why?", conversation: ExplainConversation(subject: subject, quickResult: "reply"),
@@ -106,7 +116,7 @@ struct ExplainDocumentTests {
     #expect(
       Array(followUp.messages[0].content.utf8)
         == Array(
-          (earlierSystem
+          (earlierSystem + ExplainPrompt.followUpInputRule
             + "\nAnswer the follow-up in plain text, without section tags. Write the answer in Japanese, the native language, even when the question is asked in another language.")
             .utf8))
     #expect(followUp.maxOutputTokens == 4096)
@@ -225,7 +235,7 @@ extension ExplainDocumentTests {
     // A leaf's own closing tag ends it even if the tag was meant as literal nested markup.
     #expect(!quick.isMalformed)
     #expect(
-      ExplainSections(snapshot: quick, input: "").plain
+      ExplainSections(snapshot: quick, input: "", format: .text).plain
         == "<heading>not a section</heading><part><plain>literal")
     let document = parse("<plain>quick-only</plain>" + documentReply)
     #expect(!document.isMalformed)
@@ -245,7 +255,7 @@ extension ExplainDocumentTests {
       #expect(!document.isMalformed)
       #expect(!quick.isMalformed)
       #expect(ExplainDocumentSections(snapshot: document, input: "").parts[0].plain == expected)
-      #expect(ExplainSections(snapshot: quick, input: "").plain == expected)
+      #expect(ExplainSections(snapshot: quick, input: "", format: .text).plain == expected)
     }
   }
 
@@ -346,7 +356,7 @@ extension ExplainDocumentTests {
       #expect(prompt.hasPrefix(common + "\n"))
     }
     #expect(
-      followUp.messages[0].content == common + "\n" + rules
+      followUp.messages[0].content == common + "\n" + rules + ExplainPrompt.followUpInputRule
         + "\nAnswer the follow-up in plain text, without section tags. Write the answer in Japanese, the native language, even when the question is asked in another language."
     )
     #expect(
@@ -458,7 +468,7 @@ extension ExplainDocumentTests {
     let request = try #require(provider.recordedRequests.first)
     #expect(provider.recordedRequests.count == 1)
     #expect(request.maxOutputTokens == 8192)
-    #expect(request.messages[1].content == "Input:\ndocument [REDACTED]")
+    #expect(request.messages[1].content == "<input>\ndocument [REDACTED]\n</input>")
     #expect(
       !request.messages.contains {
         $0.content.contains(key) || $0.content.contains("attachment text")

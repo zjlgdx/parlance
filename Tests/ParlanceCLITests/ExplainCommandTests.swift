@@ -142,7 +142,7 @@ private final class ExplainHarness: LLMProvider, Sendable {
       stderr: { text in
         let ready = self.state.withLock {
           $0.err += text
-          return $0.err.contains("Input:\n[REDACTED]") && $0.err.contains(pemNotice)
+          return $0.err.contains("<input>\n[REDACTED]\n</input>") && $0.err.contains(pemNotice)
         }
         if ready { self.prepared.send(true) }
       },
@@ -318,7 +318,7 @@ struct ExplainCommandTests {
       if let sent {
         #expect(
           harness.provider.recordedRequests.first?.messages.last?.content
-            == "Input:\n" + sent + translates)
+            == "<input>\n" + sent + "\n</input>" + translates)
       } else {
         #expect(harness.provider.recordedRequests.isEmpty)
         #expect(harness.output.isEmpty)
@@ -394,7 +394,8 @@ struct ExplainCommandTests {
           == 0)
       let sent = try #require(harness.provider.recordedRequests.first?.messages.last?.content)
       #expect(
-        sent == "Input:\ninput\n\nBackground context:\n" + String(repeating: "古", count: 2996)
+        sent == "<input>\ninput\n</input>\n\nBackground context:\n"
+          + String(repeating: "古", count: 2996)
           + "tail" + translates)
       #expect(harness.state.withLock { $0.reads } == (source == "-" ? 1 : 0))
     }
@@ -435,7 +436,7 @@ struct ExplainCommandTests {
       await actualFile.run(["explain", "-", "--context", url.path], stdin: Data("input".utf8)) == 0)
     #expect(
       actualFile.provider.recordedRequests.first?.messages.last?.content
-        == "Input:\ninput\n\nBackground context:\n" + String(repeating: "界", count: 3000)
+        == "<input>\ninput\n</input>\n\nBackground context:\n" + String(repeating: "界", count: 3000)
         + translates)
   }
 
@@ -495,6 +496,36 @@ struct ExplainCommandTests {
     ])
     #expect(await noTerms.run() == 0)
     #expect(noTerms.output == "T\nPlain: P\n")
+  }
+
+  /// #482: a Chinese or Japanese glossary line takes 「：」 and 「（）」; other languages keep ASCII.
+  @Test func glossaryLinesUseTheNativeSeparators() {
+    let environment = CLIEnvironment(
+      variables: [:], stdinIsTTY: false, stdoutIsTTY: false, stderrIsTTY: false,
+      readStdin: { Data() }, stdout: { _ in }, stderr: { _ in },
+      makeProvider: { _ in MockProvider(scripts: []) })
+    var output = ExplainOutput(environment: environment, json: false, noColor: true)
+    for (native, entry, expected) in [
+      (
+        "zh-Hans", GlossaryEntry(target: "dead-letter queue", native: "死信队列", added: "x"),
+        "- dead-letter queue：死信队列"
+      ),
+      (
+        "ja", GlossaryEntry(target: "outbox", native: "送信箱", note: "再送用", added: "x"),
+        "- outbox：送信箱（再送用）"
+      ),
+      (
+        "zh-Hans", GlossaryEntry(target: "PR", native: "PR", note: "pull request", added: "x"),
+        "- PR: PR (pull request)"
+      ),
+      (
+        "fr", GlossaryEntry(target: "queue", native: "file", note: "FIFO", added: "x"),
+        "- queue: file (FIFO)"
+      ),
+    ] {
+      output.nativeLanguage = native
+      #expect(output.glossaryLine(entry) == expected, "\(native)")
+    }
   }
 
   /// #441: Chinese and Japanese term lines use 「：」 and do not put 「; 」 after a full stop.
@@ -711,14 +742,16 @@ struct ExplainCommandTests {
             ["explain", stdin ? "-" : decorated, "--context", "file", "--show-sent"],
             stdin: Data(decorated.utf8), context: Data(decorated.utf8))
             == (failure.code == .auth ? 3 : 8))
-        #expect(harness.error.contains("Input:\n[REDACTED]\n\nBackground context:\n[REDACTED]\n"))
+        #expect(
+          harness.error.contains(
+            "<input>\n[REDACTED]\n</input>\n\nBackground context:\n[REDACTED]\n"))
         #expect(!harness.error.contains(secret))
         #expect(!harness.output.contains(secret))
         #expect(!harness.error.contains("\u{1B}"))
         #expect(!harness.error.contains(pemNotice))
         #expect(
           harness.provider.recordedRequests.first?.messages.last?.content
-            == "Input:\n[REDACTED]\n\nBackground context:\n[REDACTED]" + translates)
+            == "<input>\n[REDACTED]\n</input>\n\nBackground context:\n[REDACTED]" + translates)
       }
     }
   }
@@ -747,7 +780,7 @@ struct ExplainCommandTests {
             errorTTY: true, context: context.map { Data($0.utf8) })
             == (failure.code == .auth ? 3 : 8))
         #expect(harness.error.components(separatedBy: pemNotice).count == (notice ? 2 : 1))
-        #expect(harness.error.contains("Input:\n"))
+        #expect(harness.error.contains("<input>\n"))
         if notice { #expect(harness.error.contains("[REDACTED]")) }
       }
     }
@@ -913,7 +946,7 @@ struct ExplainCommandTests {
       // Display-only C0 removal must not silently change the request.
       #expect(
         harness.provider.recordedRequests.first?.messages.last?.content
-          == "Input:\n x\u{7}\t\n" + translates)
+          == "<input>\n x\u{7}\t\n\n</input>" + translates)
       if json {
         #expect(
           (try harness.object()["result"] as? [String: Any])?["translation"] as? String
@@ -2071,11 +2104,72 @@ struct ExplainDocumentCommandTests {
         let request = try #require(harness.provider.recordedRequests.first)
         #expect(request.maxOutputTokens == 8192)
         #expect(
-          request.messages.last?.content == "Input:\n[REDACTED]\n\nBackground context:\nContext.")
-        #expect(harness.error.contains("Input:\n[REDACTED]\n\nBackground context:\nContext.\n"))
+          request.messages.last?.content
+            == "<input>\n[REDACTED]\n</input>\n\nBackground context:\nContext.")
+        #expect(
+          harness.error.contains("<input>\n[REDACTED]\n</input>\n\nBackground context:\nContext.\n")
+        )
         #expect(harness.error.contains(pemNotice))
         #expect(harness.error.contains("request=document"))
       }
     }
+  }
+}
+
+extension ExplainCommandTests {
+  @Test(arguments: [false, true]) func codeTranslationVisibilityAndStrippedSend(outputTTY: Bool)
+    async
+  {
+    for (input, translation, expected) in [
+      ("10 let count = 1\n11 print(count)", "Unwanted translation", "Plain: Counts.\n"),
+      (
+        "// Please try again\nlet count = 1", "```swift\n// Please try again\nlet count = 1\n```",
+        "Plain: Counts.\n"
+      ),
+      (
+        "// Please try again\nlet count = 1", "```swift\n// 请重试\nlet count = 1\n```",
+        "```swift\n// 请重试\nlet count = 1\n```\nPlain: Counts.\n"
+      ),
+      ("let count = 1\nprint(count)", "", "Plain: Counts.\n"),
+    ] {
+      let harness = ExplainHarness(scripts: [
+        reply("<translation>\(translation)</translation><plain>Counts.</plain><terms></terms>")
+      ])
+      #expect(
+        await harness.run(["explain", input, "--show-sent", "--no-color"], outputTTY: outputTTY)
+          == 0)
+      #expect(harness.output == expected)
+      if input.hasPrefix("10 ") {
+        #expect(
+          harness.state.withLock { $0.err }.contains(
+            "<input>\nlet count = 1\nprint(count)\n</input>"))
+        #expect(!harness.state.withLock { $0.err }.contains("10 let"))
+      }
+    }
+  }
+}
+
+extension ExplainCommandTests {
+  @Test func codeJSONHidesUnwantedAndCopiedTranslations() async throws {
+    for (input, translation) in [
+      ("let count = 1\nprint(count)", "Unwanted translation"),
+      ("// Please try again\nlet count = 1", "```swift\n// Please try again\nlet count = 1\n```"),
+    ] {
+      let harness = ExplainHarness(scripts: [
+        reply("<translation>\(translation)</translation><plain>Counts.</plain><terms></terms>")
+      ])
+      #expect(await harness.run(["explain", input, "--json"]) == 0)
+      let result = try #require(try harness.object()["result"] as? [String: Any])
+      #expect(result["translation"] as? String == "")
+    }
+  }
+
+  @Test(arguments: [false, true]) func redactedCodeTranslationStaysHidden(outputTTY: Bool) async {
+    let harness = ExplainHarness(scripts: [
+      reply("<translation>Unwanted translation</translation><plain>Counts.</plain><terms></terms>")
+    ])
+    let input = "TOKEN=\"" + fakePEM("FAKE body") + "\""
+    #expect(await harness.run(["explain", input, "--no-color"], outputTTY: outputTTY) == 0)
+    #expect(harness.output == "Plain: Counts.\n")
   }
 }

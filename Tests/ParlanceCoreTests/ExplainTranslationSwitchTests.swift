@@ -24,7 +24,8 @@ struct ExplainTranslationSwitchTests {
 
   @Test func streamingAndOutOfOrderDecisions() {
     func check(_ xml: String, _ decided: Bool, _ translation: String = "") {
-      let display = ExplainTranslationDisplay.decide(snapshot(xml), input: "原文", settings: off)
+      let display = ExplainTranslationDisplay.decide(
+        snapshot(xml), input: "原文", format: .text, settings: off)
       #expect(display.decided == decided)
       #expect(display.text == translation)
     }
@@ -49,7 +50,7 @@ struct ExplainTranslationSwitchTests {
     ] {
       let xml = "<source>\(source)</source><translation>\(translation)</translation>"
       let display = ExplainTranslationDisplay.decide(
-        snapshot(xml + end, finished: true), input: input,
+        snapshot(xml + end, finished: true), input: input, format: .text,
         settings: ExplainSettings(nativeLanguage: native, translates: false))
       #expect(display.text == (shows ? translation : ""))
     }
@@ -74,8 +75,8 @@ extension ExplainTranslationSwitchTests {
     let native = ExplainPrompt.languageName(off.nativeLanguage)
     let target = ExplainPrompt.languageName(off.targetLanguage)
     #expect(system.contains("target-language input, explain in the native language"))
-    #expect(!system.contains("When the input contains a table"))
-    #expect(system.contains("the text under \"Input:\" (the source"))
+    #expect(!system.contains("Otherwise, when the input contains a table"))
+    #expect(system.contains("the text inside <input> (nothing outside it counts)"))
     #expect(system.contains("native when it is mainly written in \(native)"))
     #expect(
       system.contains("only when <source> is native: the input itself translated into \(target)"))
@@ -83,6 +84,7 @@ extension ExplainTranslationSwitchTests {
     #expect(
       system.hasSuffix(
         "Each term has word, meaning and here, and ends with </term> before the next <term> begins."
+          + ExplainPrompt.inputRules
       ))
     #expect(
       plain.messages.last?.content
@@ -134,7 +136,8 @@ extension ExplainTranslationSwitchTests {
         let result = try await quick(body, finish: finish)
         #expect(result.eligibility == eligibility)
         let display = ExplainTranslationDisplay.decide(
-          result.snapshot, input: result.subject.input, settings: off)
+          result.snapshot, input: result.subject.input, format: result.subject.format, settings: off
+        )
         #expect(display.decided && display.text == expected)
         #expect(result.sections?.translation == (eligibility == .eligible ? expected : nil))
       }
@@ -167,7 +170,7 @@ extension ExplainTranslationSwitchTests {
     #expect(pair.contains("and input in Japanese into French."))
     #expect(pair.contains("translate it into Japanese, not into French."))
     #expect(!request.messages[0].content.contains("explain"))
-    #expect(request.messages[0].content.contains("When the input contains a table"))
+    #expect(request.messages[0].content.contains("Otherwise, when the input contains a table"))
     var completed: [ExplainTranslation] = []
     for try await update in ExplainRunner.translate(
       from: quick, settings: off, provider: provider, cancellation: LLMCancellation())

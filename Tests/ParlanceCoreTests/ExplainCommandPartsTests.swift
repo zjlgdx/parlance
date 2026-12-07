@@ -9,7 +9,7 @@ let commandReply = """
   """
 
 struct ExplainCommandPartsTests {
-  @Test func ordinaryPromptIsByteIdenticalAndSystemUnchanged() {
+  @Test func ordinaryPromptBytesMatchSnapshot() {
     let subject = PreparedSubject(
       subject: ExplainSubject(input: "a normal sentence", inputRedaction: .keep))
     let system = """
@@ -35,11 +35,29 @@ struct ExplainCommandPartsTests {
       <ipa>pronunciation of the word in IPA, optional: omit this tag if not applicable</ipa>
       <meaning>its meaning in Japanese, the native language</meaning><here>what it means in this
       context, in Japanese</here></term></terms>
-      When the input contains a table (a Markdown table, or a grid drawn with box-drawing
+      A diff, whose lines start with +, - or a space (with or without @@ hunk headers), is not a
+      table: never rewrite it as one. A table whose rows have a +, - or space before the first | is
+      a table shown in a diff: keep every line as written, including that +, - or space and the |
+      separators, and translate only the text inside the cells.
+      Otherwise, when the input contains a table (a Markdown table, or a grid drawn with box-drawing
       characters or with +, - and |), write that table in <translation> as a Markdown table with
       the same rows and columns: a header row, a separator row such as | --- | --- |, then one
       row per original row, each cell translated. The panel lines up the columns of a Markdown
       table, while a list or rows without the separator row lose them.
+      When the input is source code, a diff, a patch or a config file:
+      - Line numbers copied from a diff viewer's margin, such as the "49" in "49 +", belong to the
+        viewer, not to the code: leave them out, and keep the + or - after them as the line's diff
+        marker.
+      - In <translation>, never translate or retype code. When the code has comments or
+        human-readable strings (messages, log text), give the code in a fenced code block exactly
+        as written, with identifiers, indentation and diff markers (+, -, @@) unchanged, and only
+        those comments and strings translated into the language <translation> is written in. When
+        it has none, write instead one or two sentences in that language on what the code does, in
+        order. A table shown in a diff follows the table rule above instead.
+      - In <plain>, say in one sentence what the code or the change does overall and what it
+        affects, for a reviewer, in Japanese.
+      - For the term cards, choose names specific to this codebase (classes, constants, config
+        keys, business terms) over language keywords and standard-library names.
       Write every <word> in English, because the cards teach target-language words:
       for target-language input, the word as it appears in the input; for native-language input,
       the target-language expression for a native-language term, with that native term in
@@ -59,10 +77,11 @@ struct ExplainCommandPartsTests {
       subject: subject, settings: ExplainSettings(nativeLanguage: "ja"))
     #expect(
       request.messages == [
-        LLMMessage(role: .system, content: system + format),
+        LLMMessage(role: .system, content: system + format + ExplainPrompt.inputRules),
         LLMMessage(
           role: .user,
-          content: "Input:\na normal sentence\n\nWrite <translation> in Japanese, the native "
+          content:
+            "<input>\na normal sentence\n</input>\n\nWrite <translation> in Japanese, the native "
             + "language, unless the input is itself written in Japanese; then write it in English."),
       ])
     let command = PreparedSubject(
@@ -81,19 +100,20 @@ struct ExplainCommandPartsTests {
     ] {
       #expect(prompt.contains(fragment), "missing \(fragment)")
     }
-    #expect(!prompt.contains("When the input contains a table"))
+    #expect(!prompt.contains("Otherwise, when the input contains a table"))
     #expect(prompt.contains("<effects>only when needed: comma-separated side effects</effects>"))
     #expect(!prompt.contains("<effects>writes, network</effects>"))
     #expect(
       prompt.hasSuffix(
-        "Keep code, paths, --flags, parameters and identifiers verbatim, without translating them.")
+        "Keep code, paths, --flags, parameters and identifiers verbatim, without translating them."
+          + ExplainPrompt.inputRules)
     )
     let background = PreparedSubject(
       subject: ExplainSubject(
         input: "a normal sentence", context: .tail("git status"), inputRedaction: .keep))
     #expect(
       ExplainPrompt.quick(subject: background, settings: ExplainSettings(nativeLanguage: "ja"))
-        .messages[0].content == system + format)
+        .messages[0].content == system + format + ExplainPrompt.inputRules)
   }
 
   @Test func schemaAndEffectsAcrossEverySplit() {
@@ -104,7 +124,7 @@ struct ExplainCommandPartsTests {
       let snapshot = parser.finish()
       #expect(!snapshot.isMalformed)
       #expect(snapshot.sections.map(\.name) == ["translation", "plain", "command", "terms"])
-      let parts = ExplainSections(snapshot: snapshot, input: "").command
+      let parts = ExplainSections(snapshot: snapshot, input: "", format: .command).command
       #expect(
         parts == [
           CommandPart(
@@ -122,9 +142,11 @@ struct ExplainCommandPartsTests {
         + "</command><terms></terms>")
     let snapshot = parser.finish()
     #expect(!snapshot.isMalformed)
-    #expect(ExplainSections(snapshot: snapshot, input: "").command?.count == 8)
+    #expect(ExplainSections(snapshot: snapshot, input: "", format: .command).command?.count == 8)
     #expect(
-      ExplainSections(snapshot: snapshot, input: "").command?.allSatisfy { $0.effects.isEmpty }
+      ExplainSections(snapshot: snapshot, input: "", format: .command).command?.allSatisfy {
+        $0.effects.isEmpty
+      }
         == true)
   }
 
@@ -159,7 +181,7 @@ struct ExplainCommandPartsTests {
     #expect(!ordinary.isMalformed)
     #expect(ordinary.sections.map(\.name) == ["translation", "plain", "terms"])
     #expect(ordinary.rawText == commandReply)
-    #expect(ExplainSections(snapshot: ordinary, input: "").command == nil)
+    #expect(ExplainSections(snapshot: ordinary, input: "", format: .text).command == nil)
   }
 
   /// #307: gpt-6-luna wrote `2&gt;&amp;1` for `2>&1` in 5 of 158 parts despite the prompt.
@@ -171,7 +193,7 @@ struct ExplainCommandPartsTests {
           + "<does>d &amp; e</does></part></command><terms></terms>")
       let snapshot = parser.finish()
       #expect(!snapshot.isMalformed)
-      let part = ExplainSections(snapshot: snapshot, input: input).command?.first
+      let part = ExplainSections(snapshot: snapshot, input: input, format: .command).command?.first
       #expect(part?.does == "d &amp; e")
       return part?.code ?? ""
     }

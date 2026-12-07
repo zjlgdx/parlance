@@ -15,9 +15,11 @@ struct ExplainOutput {
   var digestTermsOnly = false
   /// The prepared input sent; command parts and document fields use it when decoding entities.
   var input = ""
+  var format: ExplainFormat = .text
   var glossary: [GlossaryEntry] = []
   /// The language term meanings are written in; Chinese and Japanese take full-width separators.
   var nativeLanguage = "en"
+  var settings = ExplainSettings()
 
   init(environment: CLIEnvironment, json: Bool, noColor: Bool, mode: ExplainMode = .quick) {
     self.environment = environment
@@ -44,7 +46,7 @@ struct ExplainOutput {
   mutating func render(_ snapshot: SectionsSnapshot) {
     guard mode != .digest && environment.stdoutIsTTY && !json else { return }
     guard mode == .document else {
-      for (index, section) in snapshot.sections.enumerated()
+      for (index, section) in displayed(snapshot).sections.enumerated()
       where section.isClosed && rendered.insert([index]).inserted {
         if writeSection(section, input: input) { wroteSection = true }
       }
@@ -76,6 +78,21 @@ struct ExplainOutput {
         writeDocumentSection(section.name, sections: decoded())
       }
     }
+  }
+
+  private func displayed(_ snapshot: SectionsSnapshot) -> SectionsSnapshot {
+    guard mode == .quick else { return snapshot }
+    let display = ExplainTranslationDisplay.decide(
+      snapshot, input: input, format: format, settings: settings)
+    var copy = snapshot
+    copy.sections = snapshot.sections.map { section in
+      guard section.name == "translation" else { return section }
+
+      var section = section
+      section.text = display.text
+      return section
+    }
+    return copy
   }
 
   private func writeDocumentPart(_ part: ExplainDocumentSections.Part) {
@@ -126,15 +143,23 @@ struct ExplainOutput {
   private func writeGlossary() {
     guard !glossary.isEmpty else { return }
     write("Glossary:")
-    for entry in glossary {
-      write("- \(entry.target): \(entry.native)" + (entry.note.map { " (\($0))" } ?? ""))
+    for entry in glossary { write(glossaryLine(entry)) }
+  }
+
+  /// `- target: native (note)`; a Chinese or Japanese translation takes 「：」 and 「（）」 (#482).
+  func glossaryLine(_ entry: GlossaryEntry) -> String {
+    guard CJKPunctuation.isProse(entry.native, in: nativeLanguage) else {
+      return "- \(entry.target): \(entry.native)" + (entry.note.map { " (\($0))" } ?? "")
     }
+    return "- \(entry.target)：\(entry.native)" + (entry.note.map { "（\($0)）" } ?? "")
   }
 
   @discardableResult
   private func writeSection(_ section: SectionNode, input: String) -> Bool {
     switch section.name {
-    case "translation": write(section.text, style: "1")
+    case "translation":
+      guard !section.text.isEmpty else { return false }
+      write(section.text, style: "1")
     case "plain": write("Plain: \(section.text)", style: "2")
     case "command":
       write("Command:")
@@ -199,7 +224,9 @@ struct ExplainOutput {
         writeDocumentSection(name, sections: sections)
       }
     } else if diagnostic == nil, let quick {
-      for section in quick.snapshot.sections { writeSection(section, input: quick.subject.input) }
+      for section in displayed(quick.snapshot).sections {
+        writeSection(section, input: quick.subject.input)
+      }
       for result in deep {
         for section in result.snapshot.sections {
           writeSection(section, input: quick.subject.input)
