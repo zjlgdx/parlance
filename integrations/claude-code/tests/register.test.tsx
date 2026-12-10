@@ -148,8 +148,14 @@ type Pipe = ReturnType<typeof pipe>
 function engine(
   on: On,
   run: (argv: readonly string[]) => Run | Pipe | 'cannot start',
-  pane: 'shown' | 'behind another tab' | 'waiting' | 'closed' = 'shown',
+  pane:
+    | 'shown'
+    | 'behind another tab'
+    | 'waiting'
+    | 'closed'
+    | (() => 'shown' | 'behind another tab' | 'closed') = 'shown',
   panesAnswered: Promise<void> = Promise.resolve(),
+  turnAnswered: Promise<void> = Promise.resolve(),
 ) {
   const spawned: Spawned[] = []
   const opened: string[] = []
@@ -160,24 +166,28 @@ function engine(
   })
   on('ui.panes', async () => {
     await panesAnswered
+    const state = typeof pane === 'function' ? pane() : pane
     return {
       value:
-        pane === 'closed'
+        state === 'closed'
           ? []
           : [
               {
                 id: 'parlance',
                 title: 'Parlance',
-                isShown: pane === 'shown',
+                isShown: state === 'shown',
                 isFocused: false,
-                isPlaced: pane === 'shown' || pane === 'behind another tab',
+                isPlaced: state === 'shown' || state === 'behind another tab',
               },
             ],
     }
   })
   on('session.id', () => ({ value: 's-1' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('turn.complete', async (_, e) => {
+    await turnAnswered
+    return { text: e.answer }
+  })
   on('process.spawn', async function* (_, e) {
     spawned.push({ argv: e.argv })
     const answer = run(e.argv)
@@ -650,6 +660,51 @@ test('/parlance --full explains the remembered reply with the lookup call', asyn
   expect((await ui.find({ type: 'Text', text: /Latest reply/ }))?.text).toBe('Latest reply, in full')
   expect(await markdown(ui)).toContain('**Plain:** 只在一边跳过检查。')
   await ui.unmount()
+})
+
+test('/parlance --full explains a reply that arrived while the pane was hidden', async ($, on) => {
+  const clock = mock.clock(on)
+  let pane: 'shown' | 'behind another tab' = 'shown'
+  const spawned = engine(
+    on,
+    argv =>
+      has(argv, '--digest')
+        ? { chunks: digestStream().map(stdout), code: 0 }
+        : { chunks: quickStream().map(stdout), code: 0 },
+    () => pane,
+  )
+  await $.turn.complete(turn())
+  await clock.settle()
+  pane = 'behind another tab'
+  await $.turn.complete(turn({ answer: 'A later reply.', turnId: 't-2' }))
+  await clock.settle()
+  await $.command.run(typed('--full'))
+  await clock.settle()
+
+  // The hidden pane started nothing for the later reply; --full explains it, not the first.
+  expect([...spawned]).toEqual([{ argv: DIGEST_ARGV(ANSWER) }, { argv: QUERY_ARGV('A later reply.') }])
+})
+
+test('/parlance --full during a reply that is still completing explains that reply', async ($, on) => {
+  const clock = mock.clock(on)
+  let answerTurn = () => {}
+  const turnAnswered = new Promise<void>(resolve => (answerTurn = resolve))
+  const spawned = engine(
+    on,
+    () => ({ chunks: quickStream().map(stdout), code: 0 }),
+    'behind another tab',
+    Promise.resolve(),
+    turnAnswered,
+  )
+  const reply = $.turn.complete(turn({ answer: 'The reply still completing.' }))
+  await clock.settle()
+  await $.command.run(typed('--full'))
+  await clock.settle()
+  answerTurn()
+  await reply
+  await clock.settle()
+
+  expect([...spawned]).toEqual([{ argv: QUERY_ARGV('The reply still completing.') }])
 })
 
 test('/parlance --full with no remembered reply explains the latest one in the record', async ($, on) => {

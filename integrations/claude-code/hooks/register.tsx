@@ -28,7 +28,9 @@ const view = atom({ plugin: 'parlance', key: 'view' } as const, { kind: 'idle' }
 // One request at a time. A hot reload drops these and kills the child with the old module.
 let generation = 0
 let running: HookStream<ProcessSpawnChunk, ProcessSpawnResult> | undefined
-// The latest reply this module explained, for `/parlance --full`.
+// The latest main-loop answer, for `/parlance --full`. It is remembered as the turn arrives, also
+// while the pane is hidden, so `--full` never explains an older reply as the latest one. It stays
+// in memory and is sent only when `--full` asks for it.
 let lastReply: string | undefined
 // Set once a pl rejects `--stream-json` or `--digest`: every later request starts the old way.
 let legacy = false
@@ -307,7 +309,6 @@ let latestStarted = 0
 function start($: EngineInterface, request: Request, arrival: number): void {
   if (arrival < latestStarted) return
   latestStarted = arrival
-  if (request.kind === 'digest') lastReply = request.text
   const mine = ++generation
   const previous = running
   running = undefined
@@ -345,8 +346,10 @@ export const register: Register = on => {
   // Only main-loop answers, and only while the pane is on screen: closing it pauses the mod.
   on('turn.complete', async ($, e, next) => {
     const arrival = ++arrivals
+    const eligible = e.agentId === undefined && e.reason === 'answer' && e.answer.trim() !== ''
+    if (eligible) lastReply = e.answer
     const done = await next(e)
-    if (e.agentId === undefined && e.reason === 'answer' && e.answer.trim()) {
+    if (eligible) {
       const panes = await $.ui.panes()
       // A placed pane can sit as a tab behind another one; only the shown pane is on screen.
       const onScreen = panes.some(pane => pane.id === PANE && pane.isPlaced && pane.isShown)
