@@ -14,6 +14,14 @@ public struct Explain: AsyncParsableCommand {
   @Option(help: "Deep section: vocab or domain (repeatable, in request order).") var deep:
     [String] = []
   @Flag(help: "Explain a whole document (up to 60,000 characters).") var doc = false
+  @Flag(
+    help:
+      "Explain a session reply as a short digest: gist, asks and terms. Like session watch's default mode, sends the reply and up to 3,000 characters of earlier conversation, without session attachments."
+  ) var digest = false
+  @Flag(
+    help:
+      "Write NDJSON events: previews as parts close, then the --json object. Previews are display-only; only result is authoritative. A stream ending before result is cancelled."
+  ) var streamJSON = false
   @Flag(help: "Show the redacted text sent to the provider on stderr.") var showSent = false
   @Option(help: "Target language (BCP 47).") var target: String?
   @Option(help: "Native language (BCP 47).") var native: String?
@@ -29,7 +37,19 @@ public struct Explain: AsyncParsableCommand {
 
   public mutating func run() async throws {
     var environment = CLIEnvironment.current
-    let mode: ExplainMode = doc ? .document : .quick
+    let mode: ExplainMode = doc ? .document : digest ? .digest : .quick
+    if streamJSON && json {
+      try CommandInput.fail("--stream-json and --json cannot be used together.", environment)
+    }
+    if digest && doc {
+      try CommandInput.fail("--digest and --doc cannot be used together.", environment)
+    }
+    if digest && !deep.isEmpty {
+      try CommandInput.fail("--digest and --deep cannot be used together.", environment)
+    }
+    if digest && session == nil {
+      try CommandInput.fail("--digest requires --session.", environment)
+    }
     let limit: CommandInput.Limit = doc ? .explainDocument : .explainQuick
     if doc && !deep.isEmpty {
       try CommandInput.fail("--doc and --deep cannot be used together.", environment)
@@ -57,7 +77,7 @@ public struct Explain: AsyncParsableCommand {
     let prepared: PreparedSubject
     if let session {
       prepared = try SessionInput.prepare(
-        session, text: text, environment: environment, replyLimit: limit)
+        session, text: text, environment: environment, replyLimit: limit, digest: digest)
     } else {
       let input = try CommandInput.read(
         text, command: "explain", environment: environment, limit: limit)
@@ -68,6 +88,9 @@ public struct Explain: AsyncParsableCommand {
     }
     var resolved = try config.resolve(
       provider, model: model, reasoning: reasoning, environment: environment)
+    if digest { applyDigestReasoningDefault(to: &resolved) }
+    let events =
+      streamJSON ? ExplainJSONStream(environment: environment, mode: mode, provider: resolved) : nil
     let entry = config.providers?[resolved.preset.id]
     do {
       resolved.apiKey = try await KeyLookup(
@@ -77,17 +100,19 @@ public struct Explain: AsyncParsableCommand {
     } catch let code as ExitCode where code.rawValue == 3 {
       // Key lookup already emitted its actionable diagnostic. Auth failures still get a JSON object;
       // usage/configuration errors keep their pre-request, no-JSON contract.
-      try ExplainOutput(environment: environment, json: json, noColor: noColor, mode: mode)
-        .complete(
-          quick: nil, deep: [],
-          diagnostic: RewriteDiagnostic(
-            code: "auth", exitCode: 3, message: "authentication failed.",
-            nextStep: "Check the provider API key."),
-          section: nil, provider: resolved,
-          timing: [
-            "first_token_ms": .null, "total_ms": .number(0),
-            "retried": .bool(false), "strict_retry": .bool(false),
-          ])
+      try ExplainOutput(
+        environment: environment, json: json, noColor: noColor, mode: mode, events: events
+      )
+      .complete(
+        quick: nil, deep: [],
+        diagnostic: RewriteDiagnostic(
+          code: "auth", exitCode: 3, message: "authentication failed.",
+          nextStep: "Check the provider API key."),
+        section: nil, provider: resolved,
+        timing: [
+          "first_token_ms": .null, "total_ms": .number(0),
+          "retried": .bool(false), "strict_retry": .bool(false),
+        ])
       throw code
     }
     RequestReporter.noteUnknownModel(resolved, environment: environment)
@@ -104,8 +129,14 @@ public struct Explain: AsyncParsableCommand {
       onInterrupt: { reporter.interrupt() }, beforeImmediateExit: { reporter.clearBeforeExit() })
     defer { interrupts.stop() }
     var execution = ExplainExecution(
-      output: ExplainOutput(environment: environment, json: json, noColor: noColor, mode: mode),
+      output: ExplainOutput(
+        environment: environment, json: json, noColor: noColor, mode: mode, events: events),
       interrupts: interrupts, showSent: showSent, reporter: reporter)
+    if digest {
+      let name = session?.split(separator: ":").first
+      execution.digestHeader =
+        "── " + (name == "claude" ? "Claude Code" : name == "pi" ? "pi" : "Codex")
+    }
     try await execution.run(
       prepared: prepared,
       sections: sections,
@@ -145,9 +176,14 @@ struct ExplainExecution {
     var activeSection: ExplainDeepSection?
     var diagnostic: RewriteDiagnostic?
     output.nativeLanguage = settings.nativeLanguage
+    if output.mode == .digest {
+      output.digestTermsOnly = LanguageScripts.isWrittenOnly(
+        prepared.input, in: settings.nativeLanguage, ratherThan: settings.targetLanguage)
+    }
     do {
       let cancellation = try interrupts.beginOperation()
-      let provider = output.environment.makeProvider(resolved)
+      let provider: any LLMProvider = ExplainStartingProvider(
+        provider: output.environment.makeProvider(resolved), events: output.events)
       if output.mode == .digest {
         reporter.begin(.digest)
         let result = try await consume(
@@ -216,7 +252,7 @@ struct ExplainExecution {
     }
     try output.complete(
       quick: quick, deep: deep, diagnostic: diagnostic, section: activeSection,
-      provider: resolved, timing: timing, document: document)
+      provider: resolved, timing: timing, document: document, digest: digest)
     if let diagnostic {
       if reportsAbort || diagnostic.exitCode != 130 {
         output.environment.stderr(diagnostic.line)
@@ -271,6 +307,7 @@ struct ExplainExecution {
         if firstToken == nil && !snapshot.rawText.isEmpty {
           firstToken = started.duration(to: .now)
         }
+        try output.renderEvents(snapshot)
         if output.mode == .digest, let digestHeader {
           output.renderDigest(snapshot, header: digestHeader)
         } else {
@@ -283,6 +320,7 @@ struct ExplainExecution {
             "pl: the translation repeated the input unchanged; retrying without the conversation.")
             + "\n")
         reporter.strictRetry()
+        try output.events?.write(["type": .string("reset"), "reason": .string("copy_retry")])
         output.startNewBlock()
         if showSent, let prepared {
           let sent = ExplainPrompt.quickUser(
@@ -302,6 +340,7 @@ struct ExplainExecution {
   mutating func finishOperation(_ snapshot: SectionsSnapshot, eligibility: Eligibility) throws {
     interrupts.endOperation()
     if interrupts.isCancelled { throw LLMError.aborted }
+    if eligibility == .eligible { try output.renderEvents(snapshot) }
     reporter.finish(eligibility: eligibility)
     output.finishOperation(snapshot, eligibility: eligibility)
     if let diagnostic = RewriteDiagnostic.forEligibility(eligibility) {

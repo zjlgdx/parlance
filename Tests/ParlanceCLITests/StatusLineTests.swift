@@ -2,9 +2,12 @@ import Dispatch
 import Foundation
 import ParlanceCore
 import Testing
-import os
 
 @testable import ParlanceCLI
+
+#if canImport(os)
+  import os
+#endif
 
 private let eraseLine = "\r\u{1B}[2K"
 private let privateInput = "private input sentinel"

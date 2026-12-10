@@ -212,9 +212,11 @@ enum EvalHarness {
     let (metrics, elapsed) = try await bounded(timeout: timeout) {
       switch kind {
       case .rewrite:
+        // The app and the CLI set the note flag from the model's profile (#528).
+        let fixesNote = ProviderPreset.named(preset)?.modelProfiles[model]?.fixesNote ?? false
         for try await update in RewriteRunner.run(
-          input: testCase.input, settings: RewriteSettings(), provider: recorder,
-          cancellation: cancellation)
+          input: testCase.input, settings: RewriteSettings(fixesNote: fixesNote),
+          provider: recorder, cancellation: cancellation)
         {
           if case .completed(let result) = update {
             let elapsed = recorder.elapsed

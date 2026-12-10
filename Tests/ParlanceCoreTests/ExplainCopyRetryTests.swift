@@ -1,7 +1,10 @@
 import Testing
-import os
 
 @testable import ParlanceCore
+
+#if canImport(os)
+  import os
+#endif
 
 private let input = "Keep the reply unchanged."
 private let remainder = "<plain>First explanation.</plain><terms></terms>"

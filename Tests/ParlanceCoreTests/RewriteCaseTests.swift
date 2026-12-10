@@ -2,6 +2,14 @@ import Testing
 
 @testable import ParlanceCore
 
+/// The case a native draft gets when only the language recognizer can tell the pair apart.
+/// Linux has no recognizer, so such drafts keep case B there (CLI design §4).
+#if canImport(NaturalLanguage)
+  private let recognizedNativeCase = RewriteCase.translate
+#else
+  private let recognizedNativeCase = RewriteCase.polish
+#endif
+
 struct RewriteCaseTests {
   @Test(arguments: [
     ("en", "zh-Hans", #"lgtm ¯\_(ツ)_/¯ but pls fix the typo"#),
@@ -50,7 +58,7 @@ struct RewriteCaseTests {
     #expect(
       RewriteCase.classify(
         "Por favor, revisa este documento y corrige los errores antes de enviarlo a mis compañeros.",
-        settings: settings) == .translate)
+        settings: settings) == recognizedNativeCase)
     #expect(
       RewriteCase.classify(
         "Please review this document and correct the errors before sending it to my colleagues.",
@@ -62,7 +70,8 @@ struct RewriteCaseTests {
     #expect(
       RewriteCase.classify(
         "Por favor, revisa este documento y corrige los errores antes de enviarlo a mis compañeros.",
-        settings: RewriteSettings(targetLanguage: target, nativeLanguage: "es-ES")) == .translate)
+        settings: RewriteSettings(targetLanguage: target, nativeLanguage: "es-ES"))
+        == recognizedNativeCase)
   }
 
   @Test func matchingLanguagesAndUnlistedScriptsAreConservative() {
@@ -143,6 +152,25 @@ struct RewriteCaseTests {
     #expect(RewriteCase.canDistinguish(settings))
   }
 
+  @Test func scriptSearchCountsADecomposedHangulSyllableAsOneLetter() {
+    // A Hangul syllable written as conjoining jamo is one Character, not three letters, so it
+    // is a lone letter rather than the two adjacent native letters case A needs.
+    let syllable = "\u{1100}\u{1161}\u{11A8}"
+    #expect(
+      RewriteCase.classify(
+        syllable, settings: RewriteSettings(targetLanguage: "en", nativeLanguage: "ko"))
+        == .polish)
+    #expect(LanguageScripts.containsLetter(syllable, in: ["Hang"]))
+  }
+
+  @Test func quotedSpanFollowedByCombiningMarkIsStillRemoved() {
+    // Quote removal keeps code-point semantics on every platform, so the kana inside
+    // 「…」 never counts against Chinese even when a stray mark follows the closing quote.
+    #expect(
+      LanguageScripts.isWrittenOnly(
+        "打开「アプリケーション」\u{301}再试一次。", in: "zh-Hans", ratherThan: "en"))
+  }
+
   @Test(arguments: ["ms", "fil", "sw", "sr-Latn"])
   func latinPairsTheRecognizerCannotJudgeStayCaseB(_ native: String) {
     // The recognizer does not know these languages; design §4 keeps such pairs in case B.
@@ -155,11 +183,14 @@ struct RewriteCaseTests {
   }
 
   @Test func pairsThatCanBeToldApartLocally() {
-    for (target, native) in [
-      ("en", "zh-Hans"), ("en-US", "es-ES"), ("zh-Hans", "en"), ("de", "fr"),
-    ] {
+    // Script evidence decides this pair on every platform.
+    #expect(
+      RewriteCase.canDistinguish(RewriteSettings(targetLanguage: "en", nativeLanguage: "zh-Hans")))
+    // Only the recognizer tells these apart.
+    for (target, native) in [("en-US", "es-ES"), ("zh-Hans", "en"), ("de", "fr")] {
       #expect(
-        RewriteCase.canDistinguish(RewriteSettings(targetLanguage: target, nativeLanguage: native)))
+        RewriteCase.canDistinguish(RewriteSettings(targetLanguage: target, nativeLanguage: native))
+          == (recognizedNativeCase == .translate))
     }
     // The same language, Han against Han plus kana, and an unknown tag leave nothing to go on.
     for (target, native) in [("en-US", "en-GB"), ("ja", "zh-Hans"), ("en", "xx")] {

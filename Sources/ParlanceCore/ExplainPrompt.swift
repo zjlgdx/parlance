@@ -655,7 +655,9 @@ public enum ExplainPrompt {
       messages.append(LLMMessage(role: .assistant, content: round.answer))
     }
     messages.append(LLMMessage(role: .user, content: question))
-    return LLMRequest(messages: messages, maxOutputTokens: 4096)
+    // A document conversation resends the same document and earlier rounds, so the next follow-up
+    // within five minutes reads them from the cache (#525).
+    return LLMRequest(messages: messages, maxOutputTokens: 4096, cachesPrompt: mode == .document)
   }
 
   private static func request(

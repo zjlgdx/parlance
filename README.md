@@ -17,7 +17,7 @@
   <a href="https://parlance.work/en/">Parlance for Mac</a>
 </p>
 
-`pl` is a free, open-source CLI for macOS that works between you and your coding agent:
+`pl` is a free, open-source CLI for macOS and Linux that works between you and your coding agent:
 
 - **`pl fix`** rewrites a prompt into natural wording in the language you use with your agent.
 - **`pl explain`** translates and explains the agent's output in your own language, with optional context and deeper explanations. Input can be a sentence, a shell command, code, a whole document, or the latest reply of a Claude Code, Codex or pi session.
@@ -33,17 +33,39 @@ brew install zjlgdx/tap/parlance
 pl --version
 ```
 
-Installation builds from source; there is no prebuilt bottle. It requires:
+Homebrew installs a prebuilt universal binary (Apple silicon and Intel). It requires:
 
-- **macOS 15.6 or later**
-- **Xcode or Command Line Tools 26.0 or later** (Swift 6.2+). Before macOS 26.2, use **26.0–26.3**.
+- **macOS 14 or later**
+- **Command Line Tools**, which Homebrew's own installer sets up. Xcode is not needed.
+
+Without Homebrew, download the binary from the [release page](https://github.com/zjlgdx/parlance/releases/latest) with `curl`, check it, and put `pl` on your `PATH` (replace `VERSION`, for example `0.7.0`):
+
+```bash
+curl -fLO https://github.com/zjlgdx/parlance/releases/download/vVERSION/pl-VERSION-macos-universal.tar.gz &&
+curl -fLO https://github.com/zjlgdx/parlance/releases/download/vVERSION/pl-VERSION-macos-universal.tar.gz.sha256 &&
+shasum -a 256 -c pl-VERSION-macos-universal.tar.gz.sha256 &&
+mkdir -p ~/.local/bin && tar -xzf pl-VERSION-macos-universal.tar.gz -C ~/.local/bin pl
+```
+
+Download with `curl`, not a browser: a browser marks the file as downloaded from the internet, and macOS then refuses to run it.
 
 > [!NOTE]
 > If `pl` runs Apple's plist utility instead, a terminal opened before the install may still remember that old location: run `rehash` (zsh) or `hash -r` (bash), or open a new terminal. If it still happens, check `which pl`: Homebrew's `bin` directory must precede `/usr/bin` in `PATH`. Follow Homebrew's `brew shellenv` setup instructions for your shell.
 
+On Linux, build from source with Swift 6.2 or later from [swift.org](https://www.swift.org/install/linux/); there are no Linux binaries or packages.
+
+```bash
+git clone https://github.com/zjlgdx/parlance.git
+cd parlance
+swift build -c release
+install -D -m 0755 .build/release/pl ~/.local/bin/pl
+```
+
+Linux has no Keychain, so `pl auth set` does not work there: give `pl` the key through the provider's environment variable or `api_key_cmd`.
+
 ## Set up
 
-1. **Store an API key** in Keychain, from an interactive terminal. `auth set` reads the key without echo and does not send a verification request.
+1. **Store an API key** in Keychain, from an interactive terminal. `auth set` reads the key without echo and does not send a verification request. On Linux, set the provider's environment variable (such as `DEEPSEEK_API_KEY`) or configure `api_key_cmd` instead.
 
    ```bash
    pl auth set --provider deepseek
@@ -112,10 +134,13 @@ With `compatible`, including local models, the server decides the context window
 pl explain --session claude                   # explain the latest completed reply here
 pl explain --session codex "one-sided skip"   # look up a phrase in the session
 pl explain --doc --session claude             # a long latest reply, as a document
+pl explain --digest --session claude          # a short digest of the latest reply
 pl session watch codex                        # digest each new reply, in a terminal beside the agent
 ```
 
-`--session claude|codex|pi[:ID]` picks the session; `--session` and `--context` cannot be combined. `pl session watch` prints a short digest by default; `--full` prints the full translation.
+`--session claude|codex|pi[:ID]` picks the session; `--session` and `--context` cannot be combined. `pl session watch` prints a short digest by default; `--full` prints the full translation. `pl explain --digest` gives the same digest for one reply.
+
+For tools that show an explanation as it arrives, `pl explain --stream-json` writes one JSON event per line. Its `field` and `item` events are display-only previews; only the last line, the `result` event, carries the final result, the same object `--json` prints. It cannot be combined with `--json`.
 
 ### Common options
 
@@ -191,13 +216,14 @@ Answer `y` to add the marketplace, or add it first with `/plugin marketplace add
 
 There is no Parlance server and no telemetry. Requests go to the provider endpoint you configure. Use `--show-sent` on `fix`, `explain` or `session watch` to see what is sent.
 
-- **API keys** come from an environment variable, macOS Keychain, or an `api_key_cmd` helper, and are never written to the configuration file. Noninteractive and SSH requests skip Keychain reads; use the provider's environment variable or a configured helper for those calls. `api_key_cmd` receives no stdin; its stdout and stderr are captured and never printed, so unlock helpers that require stdin or stderr interaction before running `pl`.
+- **API keys** come from an environment variable, macOS Keychain (not on Linux), or an `api_key_cmd` helper, and are never written to the configuration file. Noninteractive and SSH requests skip Keychain reads; use the provider's environment variable or a configured helper for those calls. `api_key_cmd` receives no stdin; its stdout and stderr are captured and never printed, so unlock helpers that require stdin or stderr interaction before running `pl`.
 - **`pl fix` does not redact secrets** from its input. It removes terminal escape codes, replaces protected terms with placeholders when sending, and restores those terms in the returned rewrite. Avoid submitting secrets you do not want the provider to receive.
 - **`pl explain` redacts** its input and context before sending. Pattern-based redaction can miss unusual formats; `--show-sent` prints the redacted text on stderr.
 - **Your glossary** is a local file (`~/.config/parlance/glossary.jsonl`) holding only entries you save. Only entries matching the text you explain or rewrite are sent with the request. Turn it off with `--no-glossary` or `glossary = false` in `config.toml`.
 - **Sessions**: `pl explain --session` and `pl session watch` read local Claude Code, Codex or pi session records and send only question and reply text, with the same secret scrubbing.
   - Tool calls, tool results, thinking, recognized injected system text and compacted summaries are excluded. Session paths and IDs are not sent.
   - Session attachments contain at most the latest 1 MiB, cut at turn boundaries.
+  - `pl explain --digest --session` sends the reply and up to 3,000 characters of earlier conversation, without session attachments, the same scope as watch's default digest.
   - Watch automatically sends the latest completed reply at start and each new reply; while an explanation runs, only the newest new reply is kept. Without a `:ID` pin it follows a session started later in the same directory and sends that session’s replies too.
 - **The Claude Code mod**, while installed and its pane is on screen (shown, not a tab behind another pane), sends each completed reply of Claude's main conversation automatically, through `pl` with the same scrubbing and exclusions; each request also carries text from the session's earlier questions and replies. Subagent replies and interrupted turns are not sent, and the explanation is drawn only in the pane.
 

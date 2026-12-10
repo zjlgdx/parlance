@@ -1,8 +1,11 @@
 import Foundation
 import Testing
-import os
 
 @testable import ParlanceCore
+
+#if canImport(os)
+  import os
+#endif
 
 struct LLMCancellationTests {
   @Test(arguments: [false, true])

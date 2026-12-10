@@ -37,7 +37,7 @@ public enum LanguageScripts {
   static let cjk: Set<String> = ["Hani", "Hira", "Kana", "Hang"]
 
   public static func containsLetter(_ text: String, in codes: Set<String>) -> Bool {
-    !codes.isEmpty && text.range(of: letters(codes), options: .regularExpression) != nil
+    !codes.isEmpty && TextRegex.firstRange(of: letters(codes), in: text) != nil
   }
 
   /// Whether the prose of `text` is written mainly in scripts that neither `language` nor `other`
@@ -100,7 +100,7 @@ public enum LanguageScripts {
     let excluded = own.union(others).union(["Latn", "Zyyy", "Zinh"]).sorted()
       .map { "\\p{scx=\($0)}" }.joined()
     let prose = unquotedProse(text)
-    guard prose.range(of: "[\\p{L}--[" + excluded + "]]", options: .regularExpression) == nil
+    guard TextRegex.firstRange(of: "[\\p{L}--[" + excluded + "]]", in: prose) == nil
     else { return false }
     let distinct = own.subtracting(["Hani"])
     return !own.contains("Hani") || distinct.isEmpty || containsLetter(prose, in: distinct)

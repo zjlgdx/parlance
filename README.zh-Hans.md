@@ -20,7 +20,7 @@
 > [!NOTE]
 > 本文是英文 [README](README.md) 的译文。两者不一致时以英文版为准。
 
-`pl` 是一个免费、开源的 macOS 命令行工具，帮你和 coding agent 打交道：
+`pl` 是一个免费、开源的 macOS 与 Linux 命令行工具，帮你和 coding agent 打交道：
 
 - **`pl fix`** 用你写给 agent 的语言，把你的提示词改写成地道的表达。
 - **`pl explain`** 把 agent 的输出翻译成你的母语并加以解释，可以附带上下文和更深入的讲解。输入可以是一句话、一条 shell 命令、一段代码、一整篇文档，或者 Claude Code、Codex、pi 会话的最新一条回复。
@@ -36,17 +36,39 @@ brew install zjlgdx/tap/parlance
 pl --version
 ```
 
-安装时从源码构建，不提供预编译的 bottle。需要：
+Homebrew 安装的是预编译的通用二进制（Apple 芯片与 Intel 都能用）。需要：
 
-- **macOS 15.6 或更高版本**
-- **Xcode 或 Command Line Tools 26.0 或更高版本**（Swift 6.2+）。macOS 26.2 之前只能用 **26.0–26.3**。
+- **macOS 14 或更高版本**
+- **Command Line Tools**：Homebrew 的安装脚本会顺带装好，不需要 Xcode。
+
+不用 Homebrew 时，用 `curl` 从 [Release 页面](https://github.com/zjlgdx/parlance/releases/latest) 下载二进制，核对后放进 `PATH`（把 `VERSION` 换成版本号，例如 `0.7.0`）：
+
+```bash
+curl -fLO https://github.com/zjlgdx/parlance/releases/download/vVERSION/pl-VERSION-macos-universal.tar.gz &&
+curl -fLO https://github.com/zjlgdx/parlance/releases/download/vVERSION/pl-VERSION-macos-universal.tar.gz.sha256 &&
+shasum -a 256 -c pl-VERSION-macos-universal.tar.gz.sha256 &&
+mkdir -p ~/.local/bin && tar -xzf pl-VERSION-macos-universal.tar.gz -C ~/.local/bin pl
+```
+
+请用 `curl` 下载，不要用浏览器：浏览器会把文件标记为从网上下载的，macOS 随后会拒绝运行它。
 
 > [!NOTE]
 > 如果运行 `pl` 时启动的是 Apple 自带的 plist 工具，可能是安装前就打开的终端还记着旧位置：运行 `rehash`（zsh）或 `hash -r`（bash），或者新开一个终端。仍然如此的话，检查 `which pl`：`PATH` 里 Homebrew 的 `bin` 目录必须排在 `/usr/bin` 前面。按 Homebrew 的 `brew shellenv` 说明配置你的 shell。
 
+在 Linux 上，用 [swift.org](https://www.swift.org/install/linux/) 提供的 Swift 6.2 或更高版本从源码构建；没有 Linux 的二进制文件或软件包。
+
+```bash
+git clone https://github.com/zjlgdx/parlance.git
+cd parlance
+swift build -c release
+install -D -m 0755 .build/release/pl ~/.local/bin/pl
+```
+
+Linux 上没有钥匙串，所以 `pl auth set` 在那里不可用：请通过提供商的环境变量或 `api_key_cmd` 把 Key 交给 `pl`。
+
 ## 设置
 
-1. **把 API Key 存进钥匙串**，要在交互式终端里操作。`auth set` 读取 Key 时不回显，也不会发验证请求。
+1. **把 API Key 存进钥匙串**，要在交互式终端里操作。`auth set` 读取 Key 时不回显，也不会发验证请求。在 Linux 上，改为设置提供商的环境变量（如 `DEEPSEEK_API_KEY`）或配置 `api_key_cmd`。
 
    ```bash
    pl auth set --provider deepseek
@@ -115,10 +137,13 @@ pl explain "connection pool exhausted" --show-sent    # 同时打印发送的内
 pl explain --session claude                   # 解释当前目录最近一条已完成的回复
 pl explain --session codex "one-sided skip"   # 在会话里查一个短语
 pl explain --doc --session claude             # 很长的最新回复，按文档解释
+pl explain --digest --session claude          # 最新一条回复的简短摘要
 pl session watch codex                        # 在 agent 旁边的终端里，为每条新回复出简短摘要
 ```
 
-`--session claude|codex|pi[:ID]` 选择会话；`--session` 不能与 `--context` 同时使用。`pl session watch` 默认只打印简短摘要，加 `--full` 打印完整译文。
+`--session claude|codex|pi[:ID]` 选择会话；`--session` 不能与 `--context` 同时使用。`pl session watch` 默认只打印简短摘要，加 `--full` 打印完整译文。`pl explain --digest` 为单条回复给出同样的摘要。
+
+需要边生成边显示的工具可以用 `pl explain --stream-json`，它每行写一个 JSON 事件。其中 `field` 与 `item` 事件只是显示用的预览；只有最后一行的 `result` 事件带最终结果，与 `--json` 输出的对象相同。它不能与 `--json` 同时使用。
 
 ### 通用选项
 
@@ -194,13 +219,14 @@ Parlance 的 Claude Code mod 会在对话旁边的窗格里解释 Claude 的每�
 
 没有 Parlance 服务器，没有遥测。请求只发往你配置的提供商地址。在 `fix`、`explain` 或 `session watch` 上加 `--show-sent` 可以查看发送的内容。
 
-- **API Key** 来自环境变量、macOS 钥匙串或 `api_key_cmd` 助手，从不写进配置文件。非交互和 SSH 下的请求不读钥匙串；这类调用请用提供商的环境变量或配置好的助手。`api_key_cmd` 不接收 stdin；它的 stdout 和 stderr 会被捕获且从不打印，所以需要经 stdin 或 stderr 交互的助手要在运行 `pl` 之前解锁。
+- **API Key** 来自环境变量、macOS 钥匙串（Linux 上没有）或 `api_key_cmd` 助手，从不写进配置文件。非交互和 SSH 下的请求不读钥匙串；这类调用请用提供商的环境变量或配置好的助手。`api_key_cmd` 不接收 stdin；它的 stdout 和 stderr 会被捕获且从不打印，所以需要经 stdin 或 stderr 交互的助手要在运行 `pl` 之前解锁。
 - **`pl fix` 不对输入做秘密信息脱敏**（如密钥、密码、令牌）。它会去掉终端转义码，发送时把受保护的术语换成占位符，并在返回的改写里还原。不想让提供商收到的秘密信息，不要提交。
 - **`pl explain` 在发送前对输入和上下文脱敏**。基于模式的脱敏可能漏掉不常见的格式；`--show-sent` 会在 stderr 打印脱敏后的文本。
 - **你的术语表**是一个本地文件（`~/.config/parlance/glossary.jsonl`），只包含你保存的条目。只有与你解释或改写的文本匹配的条目会随请求发送。用 `--no-glossary` 或在 `config.toml` 里设 `glossary = false` 关闭。
 - **会话**：`pl explain --session` 和 `pl session watch` 读取本地的 Claude Code、Codex 或 pi 会话记录，只发送问题和回复的文本，并做同样的秘密信息清理。
   - 不发送工具调用、工具结果、思考过程、识别出的注入系统文本和压缩摘要。不发送会话路径和 ID。
   - 会话附件最多包含最近的 1 MiB，在轮次边界处截断。
+  - `pl explain --digest --session` 发送这条回复和之前最多 3,000 个字符的对话，不带会话附件，范围与 watch 默认的摘要相同。
   - watch 启动时自动发送最近一条已完成的回复，之后每条新回复都发送；一次解释还在进行时，只保留最新的一条新回复。没有用 `:ID` 固定会话时，它会跟随同一目录下后来启动的会话，也发送那个会话的回复。
 - **Claude Code mod** 安装后、窗格显示在屏幕上时（正在显示，而不是藏在另一个窗格后面的标签页），会通过 `pl` 自动发送 Claude 主对话里每条已完成的回复，清理与排除规则相同；每个请求还带有该会话较早的问题和回复中的文本。不发送子 agent 的回复和被打断的轮次，解释只显示在窗格里。
 

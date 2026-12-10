@@ -45,13 +45,20 @@ public enum ExplainFormat: Sendable, Equatable {
   }
 
   private static func matches(_ pattern: String, _ text: String) -> Bool {
-    text.range(of: pattern, options: .regularExpression) != nil
+    TextRegex.firstRange(of: pattern, in: text) != nil
   }
 
   private static func lines(_ text: String) -> [String] {
     text.components(separatedBy: .newlines).filter {
       !$0.trimmingCharacters(in: .whitespaces).isEmpty
     }
+  }
+
+  /// Split at every "\n" scalar, keeping empty rows, as Darwin's `components(separatedBy: "\n")`
+  /// does: a "\r\n" pair is split too and its row keeps the "\r". swift-corelibs-foundation
+  /// does not split inside "\r\n", so a pasted CRLF text would stay one row on Linux.
+  private static func rows(_ text: String) -> [String] {
+    text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
   }
 
   private static func trim(_ text: String) -> String {
@@ -69,7 +76,7 @@ public enum ExplainFormat: Sendable, Equatable {
       var previous: [Int]?
       var result: [String] = []
       var valid = true
-      for line in input.components(separatedBy: "\n") {
+      for line in rows(input) {
         guard !trim(line).isEmpty else {
           result.append(line)
           continue
@@ -79,7 +86,9 @@ public enum ExplainFormat: Sendable, Equatable {
           valid = false
           break
         }
-        let numbers = (1...columns).map { Int(line[Range(match.range(at: $0), in: line)!])! }
+        let numbers = (1...columns).map {
+          Int(line[TextRegex.range(match.range(at: $0), in: line)])!
+        }
         if let previous {
           let steps = zip(previous, numbers).map { $1 - $0 }
           guard
@@ -91,7 +100,7 @@ public enum ExplainFormat: Sendable, Equatable {
           }
         }
         previous = numbers
-        result.append(String(line[Range(match.range, in: line)!.upperBound...]))
+        result.append(String(line[TextRegex.range(match.range, in: line).upperBound...]))
       }
       if valid, previous != nil {
         let content = result.filter { !trim($0).isEmpty }
@@ -116,7 +125,7 @@ public enum ExplainFormat: Sendable, Equatable {
   /// A whole-selection fence only; prose containing a fenced example remains ordinary prose.
   static func unfenced(_ input: String) -> String {
     let text = trim(input)
-    let rows = text.components(separatedBy: "\n")
+    let rows = Self.rows(text)
     guard rows.count >= 3 else { return text }
     let first = trim(rows[0])
     let fence = String(first.prefix { $0 == "`" || $0 == "~" })
@@ -224,7 +233,7 @@ public enum ExplainFormat: Sendable, Equatable {
     var count = 0
     var end: String.Index?
     for match in plainWord.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-      let range = Range(match.range, in: text)!
+      let range = TextRegex.range(match.range, in: text)
       if languageKeywords.contains(text[range].lowercased()) {
         count = 0
         end = nil
@@ -308,7 +317,7 @@ public enum ExplainFormat: Sendable, Equatable {
       + #"(?:\s*,\s*"# + identifier + #")*\s*(?::=|=(?!=)|==|!=|<=|>=)\s*"#
     let declaration = #"^"# + identifier + #"(?:<[^>]+>|\[\])?\s+"# + identifier + #"\s*=\s*"#
     for pattern in [assignment, declaration] {
-      if let range = text.range(of: pattern, options: .regularExpression),
+      if let range = TextRegex.firstRange(of: pattern, in: text),
         expression(String(text[range.upperBound...]))
       {
         return true
@@ -340,12 +349,12 @@ public enum ExplainFormat: Sendable, Equatable {
     {
       return true
     }
-    if let prefix = text.range(of: #"^(?:if|elif|while)\s+"#, options: .regularExpression),
+    if let prefix = TextRegex.firstRange(of: #"^(?:if|elif|while)\s+"#, in: text),
       text.hasSuffix(":"), wordRun(String(text[prefix.upperBound...].dropLast())) < 2
     {
       return true
     }
-    if let prefix = text.range(of: #"^(?:return|throw)\s+"#, options: .regularExpression) {
+    if let prefix = TextRegex.firstRange(of: #"^(?:return|throw)\s+"#, in: text) {
       let value = trim(String(text[prefix.upperBound...]))
       if !matches(#"^"# + identifier + #"$"#, value), expression(value) { return true }
     }
@@ -357,10 +366,10 @@ public enum ExplainFormat: Sendable, Equatable {
     {
       return true
     }
-    if let prefix = text.range(
+    if let prefix = TextRegex.firstRange(
       of:
         #"^(?:FROM|WORKDIR|COPY|RUN|CMD|ENTRYPOINT|ENV|EXPOSE|ARG|ADD|LABEL|MAINTAINER|ONBUILD|SHELL|STOPSIGNAL|USER|VOLUME|HEALTHCHECK)\s+"#,
-      options: .regularExpression)
+      in: text)
     {
       return docker || matches(#"[/\\:=\[]|(?:^|\s)--?\w|&&"#, String(text[prefix.upperBound...]))
     }
@@ -368,7 +377,7 @@ public enum ExplainFormat: Sendable, Equatable {
     // not human-readable messages. Multiword values still reach the prose fallback.
     if inDiff, matches(#"^(?:-\s+)?[\w-]+:\s*(?:[\w./-]+)?$"#, text) { return true }
     // A malformed or partial gutter must not prevent recognition, but it must remain in the input.
-    if let range = text.range(of: #"^\d{1,6}[ \t]+"#, options: .regularExpression) {
+    if let range = TextRegex.firstRange(of: #"^\d{1,6}[ \t]+"#, in: text) {
       return codeLine(String(text[range.upperBound...]), inDiff: inDiff, docker: docker)
     }
     return false
@@ -422,7 +431,7 @@ public enum ExplainFormat: Sendable, Equatable {
     var prose: [String] = []
     var cursor = input.startIndex
     for match in found {
-      let range = Range(match.range, in: input)!
+      let range = TextRegex.range(match.range, in: input)
       code += input[cursor..<range.lowerBound]
       let token = String(input[range])
       let stripped = trim(token)

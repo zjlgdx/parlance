@@ -1,8 +1,11 @@
 import Foundation
 import Testing
-import os
 
 @testable import ParlanceCore
+
+#if canImport(os)
+  import os
+#endif
 
 struct ProviderLifecycleTests {
   @Test(arguments: ProviderPreset.all)
@@ -128,25 +131,29 @@ struct ProviderLifecycleTests {
     #expect(try await probe.finished().error == .aborted)
     #expect(fixture.requests.count == 1)
   }
-  @Test(arguments: [200, 429, 503]) func invalidatedSessionDoesNotRetry(status: Int) async throws {
-    let fixture = Fixture(.openai, status: status, scripts: [[.hang]])
-    let probe = Probe(fixture.stream())
-    try await fixture.waitForRequests(1)
-    fixture.session.invalidateAndCancel()
-    let result = try await probe.finished()
-    #expect(result.error == .transport)
-    #expect(result.events.isEmpty)
-    #expect(fixture.requests.count == 1)
-  }
-  @Test(arguments: [301, 302, 303, 307, 308])
-  func rejectsRedirects(status: Int) async throws {
-    for target in ["https://other.invalid/target", "http://other.invalid/target", "/same-origin"] {
-      let fixture = Fixture(.openai, status: status, scripts: [[.redirect(URL(string: target)!)]])
-      let result = try await bounded { await collect(fixture.stream()) }
-      #expect(result.error == .invalidRequest(status: status, providerCode: nil))
+  #if canImport(Darwin)
+    @Test(arguments: [200, 429, 503]) func invalidatedSessionDoesNotRetry(status: Int) async throws
+    {
+      let fixture = Fixture(.openai, status: status, scripts: [[.hang]])
+      let probe = Probe(fixture.stream())
+      try await fixture.waitForRequests(1)
+      fixture.session.invalidateAndCancel()
+      let result = try await probe.finished()
+      #expect(result.error == .transport)
+      #expect(result.events.isEmpty)
       #expect(fixture.requests.count == 1)
     }
-  }
+    @Test(arguments: [301, 302, 303, 307, 308])
+    func rejectsRedirects(status: Int) async throws {
+      for target in ["https://other.invalid/target", "http://other.invalid/target", "/same-origin"]
+      {
+        let fixture = Fixture(.openai, status: status, scripts: [[.redirect(URL(string: target)!)]])
+        let result = try await bounded { await collect(fixture.stream()) }
+        #expect(result.error == .invalidRequest(status: status, providerCode: nil))
+        #expect(fixture.requests.count == 1)
+      }
+    }
+  #endif
   @Test(arguments: ProviderPreset.all)
   func missingDoneAndFinishReasons(preset: ProviderPreset) async throws {
     for (reason, expected) in [
@@ -199,47 +206,52 @@ struct ProviderLifecycleTests {
 }
 
 extension ProviderLifecycleTests {
-  @Test(arguments: ProviderPreset.all, [1, 60, 110])
-  func configuredFirstTextTimeout(preset: ProviderPreset, seconds: Int) async throws {
-    let clock = ManualClock()
-    let deadline = Duration.seconds(seconds)
-    let fixture = Fixture(preset, scripts: [[.hang]], clock: clock, firstTextTimeout: deadline)
-    let probe = Probe(fixture.stream())
-    try await fixture.waitForRequests(1)
-    try await clock.waitForSleeper(at: deadline)
-    let task = try await dataTask(fixture)
-    clock.advance(by: deadline - .milliseconds(1))
-    deliver(Data(": heartbeat\n\n".utf8), fixture: fixture, task: task)
-    let reasoning =
-      preset.wire == .anthropicMessages
-      ? #"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"private"}}"#
-      : #"{"choices":[{"delta":{"reasoning_content":"private"}}]}"#
-    deliver(sse(reasoning), fixture: fixture, task: task)
-    #expect(clock.hasSleeper(at: deadline))
-    #expect(!clock.hasSleeper(at: HTTPProvider.Limits.firstToken))
-    #expect(fixture.harness.state.withLock { $0.stopped } == 0)
-    clock.advance(by: .milliseconds(1))
-    let result = try await probe.finished()
-    #expect(result.error == .timeout(.firstToken))
-    #expect(result.events.isEmpty)
-    #expect(fixture.requests.count == 1)
-    try await fixture.waitForStop()
-  }
+  #if canImport(Darwin)
+    @Test(arguments: ProviderPreset.all, [1, 60, 110])
+    func configuredFirstTextTimeout(preset: ProviderPreset, seconds: Int) async throws {
+      let clock = ManualClock()
+      let deadline = Duration.seconds(seconds)
+      let fixture = Fixture(preset, scripts: [[.hang]], clock: clock, firstTextTimeout: deadline)
+      let probe = Probe(fixture.stream())
+      try await fixture.waitForRequests(1)
+      try await clock.waitForSleeper(at: deadline)
+      let task = try await dataTask(fixture)
+      clock.advance(by: deadline - .milliseconds(1))
+      deliver(Data(": heartbeat\n\n".utf8), fixture: fixture, task: task)
+      let reasoning =
+        preset.wire == .anthropicMessages
+        ? #"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"private"}}"#
+        : #"{"choices":[{"delta":{"reasoning_content":"private"}}]}"#
+      deliver(sse(reasoning), fixture: fixture, task: task)
+      #expect(clock.hasSleeper(at: deadline))
+      #expect(!clock.hasSleeper(at: HTTPProvider.Limits.firstToken))
+      #expect(fixture.harness.state.withLock { $0.stopped } == 0)
+      clock.advance(by: .milliseconds(1))
+      let result = try await probe.finished()
+      #expect(result.error == .timeout(.firstToken))
+      #expect(result.events.isEmpty)
+      #expect(fixture.requests.count == 1)
+      try await fixture.waitForStop()
+    }
+  #endif
 
-  @Test(arguments: [ProviderPreset.openai, .claude])
-  func configuredDeadlineEndsAtFirstText(preset: ProviderPreset) async throws {
-    let clock = ManualClock()
-    let fixture = Fixture(preset, scripts: [[.hang]], clock: clock, firstTextTimeout: .seconds(60))
-    let probe = Probe(fixture.stream())
-    try await fixture.waitForRequests(1)
-    try await clock.waitForSleeper(at: .seconds(60))
-    let task = try await dataTask(fixture)
-    clock.advance(by: .seconds(59))
-    deliver(textChunk("first", preset: preset), fixture: fixture, task: task)
-    #expect(try await probe.next() == .text("first"))
-    try await clock.waitForSleeper(at: .seconds(74))
-    #expect(!clock.hasSleeper(at: .seconds(60)))
-    clock.advance(by: .seconds(15))
-    #expect(try await probe.finished().error == .timeout(.idle))
-  }
+  #if canImport(Darwin)
+    @Test(arguments: [ProviderPreset.openai, .claude])
+    func configuredDeadlineEndsAtFirstText(preset: ProviderPreset) async throws {
+      let clock = ManualClock()
+      let fixture = Fixture(
+        preset, scripts: [[.hang]], clock: clock, firstTextTimeout: .seconds(60))
+      let probe = Probe(fixture.stream())
+      try await fixture.waitForRequests(1)
+      try await clock.waitForSleeper(at: .seconds(60))
+      let task = try await dataTask(fixture)
+      clock.advance(by: .seconds(59))
+      deliver(textChunk("first", preset: preset), fixture: fixture, task: task)
+      #expect(try await probe.next() == .text("first"))
+      try await clock.waitForSleeper(at: .seconds(74))
+      #expect(!clock.hasSleeper(at: .seconds(60)))
+      clock.advance(by: .seconds(15))
+      #expect(try await probe.finished().error == .timeout(.idle))
+    }
+  #endif
 }

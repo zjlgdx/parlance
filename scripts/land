@@ -28,10 +28,12 @@
 #       is bound to that exact commit; a sha anywhere else in the body does not count);
 #   CI: the newest pull_request run of .github/workflows/ci.yml on the head completed and its `gate` job
 #       passed; with Package.swift or App/Parlance.xcodeproj its `swift` job passed too, or, while the macOS
-#       tier is not provisioned (repo variable PL_MACOS_RUNNER unset), the local gate stamp for the head stands in. A job
-#       passed when it concluded success on a runner and its gate step (`Gate (portable components)`,
-#       `Gate (swift)`: the names ci.yml gives them) succeeded; a success with no runner, with no steps or
-#       around a skipped or missing gate step ran no gate;
+#       tier is not provisioned (repo variable PL_MACOS_RUNNER unset), the local gate stamp for the head stands in;
+#       with Package.swift its `linux` job passed as well (the Linux tier has no such switch, so the stamp
+#       stands in for that job only under --allow-no-ci). A job passed when it concluded success on a runner
+#       and its gate step (`Gate (portable components)`, `Gate (swift)`, `Gate (linux)`: the names ci.yml gives
+#       them) succeeded; a success with no runner, with no steps or around a skipped or missing gate step ran
+#       no gate;
 #   a chatgpt-codex-connector verdict that names the head: its review of that commit, or its comment or
 #       summary row citing that commit. A reaction names no commit and GitHub moves inline comments onto
 #       newer heads, so neither counts; a comment or row that says the review failed is no verdict, whatever
@@ -550,11 +552,12 @@ fi
 # ---------- CI on the pinned head: the newest pull_request run of ci.yml ----------
 STAMP="$(git rev-parse --git-common-dir)/parlance-gate/$HEAD"
 need_stamp=""  # why the local gate stamp must stand in for CI
-has_swift=0
+has_swift=0 has_package=0
 if [ "$have_head" -eq 1 ]; then
   # ls-tree tells "no such path" (empty output) from "tree unreadable" (non-zero); cat-file -e cannot.
   if root_entry=$(git ls-tree --name-only "$HEAD" -- Package.swift App/Parlance.xcodeproj 2>/dev/null); then
     [ -z "$root_entry" ] || has_swift=1
+    if printf '%s\n' "$root_entry" | grep -qx 'Package.swift'; then has_package=1; fi
   else
     bad "cannot read the tree of $HEAD to check for Package.swift or App/Parlance.xcodeproj (the swift evidence check fails closed)"
   fi
@@ -572,6 +575,7 @@ if [ "$has_swift" -eq 1 ]; then
   fi
 fi
 required="gate"; [ "$swift_ci" != required ] || required="gate swift"
+[ "$has_package" -eq 0 ] || required="$required linux"
 # One read of every run on the head; land itself keeps the ci.yml runs of exactly this sha. Printed: the URLs
 # of those that ran and failed, whatever their event, and the ids of re-run ones (a run object shows only its
 # latest attempt) — both still block --allow-no-ci — then the newest pull_request run, the one judged (older,
@@ -605,7 +609,7 @@ if runs:
     if jobs_json=$(gh api --paginate --slurp "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" 2>/dev/null) \
        && jobs=$(printf '%s' "$jobs_json" | python3 -c '
 import json, sys
-GATE_STEP = {"gate": "Gate (portable components)", "swift": "Gate (swift)"}
+GATE_STEP = {"gate": "Gate (portable components)", "swift": "Gate (swift)", "linux": "Gate (linux)"}
 for page in json.load(sys.stdin):
     for j in page.get("jobs") or []:
         missing = ""

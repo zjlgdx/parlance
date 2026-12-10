@@ -1,8 +1,11 @@
 import Foundation
 import Testing
-import os
 
 @testable import ParlanceCore
+
+#if canImport(os)
+  import os
+#endif
 
 func glossaryEntry(
   _ target: String = "rate limit", _ native: String = "速率限制",
@@ -356,6 +359,12 @@ extension GlossaryTests {
     // The native side is unchanged: a whole native expression in a script the target lacks.
     #expect(matches(entry("код", "代码", "ru", "zh-Hans"), "看一下代码"))
     #expect(matches(entry("rate limit", "হার সীমা", "en", "bn"), "এখানে হার সীমা দরকার"))
+  }
+
+  /// U+0331 has no precomposed form with "e", so the match for "cafe" ends before the mark,
+  /// inside a Character; it still counts on every platform.
+  @Test func matchEndingBeforeACombiningMarkCounts() {
+    #expect(matches(entry("cafe", "咖啡馆", "en", "zh-Hans"), "the cafe\u{331} opens"))
   }
 
   @Test func ideographicZeroCountsAsHan() {

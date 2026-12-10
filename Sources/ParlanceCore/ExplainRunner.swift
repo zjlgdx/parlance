@@ -127,7 +127,7 @@ public struct ExplainSections: Sendable, Equatable {
   public let terms: [Term]
   public let command: [CommandPart]?
 
-  init(
+  public init(
     snapshot: SectionsSnapshot, input: String, format: ExplainFormat,
     settings: ExplainSettings = .init()
   ) {
@@ -273,6 +273,104 @@ public struct ExplainAnswer: Sendable, Equatable {
   public let text: String
   public let eligibility: Eligibility
   public let usage: LLMUsage?
+
+  /// A document-mode follow-up is asked for plain text, but a model sometimes answers in the first
+  /// reading's tag format, starting with `<gist>` (#541: Haiku 5.5, 2 of 54 follow-ups). The panel
+  /// shows follow-ups as Markdown, where the tags would be literal text, so in such an answer each
+  /// document tag is replaced with Markdown: the gist as a paragraph, decisions and terms as list
+  /// items, a `###` heading per part. Only the tags and the whitespace next to them change; other
+  /// text, and tags of any other name, stay as written. Every other answer, and every answer in the
+  /// other modes, is returned unchanged. While `streaming`, a prefix of the opening tag and a tag
+  /// still being written at the end show as nothing yet. `document` is the document as sent
+  /// (`forDocument()`): entities are decoded as in `ExplainDocumentSections`, only when it holds no
+  /// entity text.
+  public static func displayText(
+    _ raw: String, mode: ExplainMode, document: String, streaming: Bool
+  ) -> String {
+    guard mode == .document else { return raw }
+    let start = raw.drop { $0.isWhitespace }
+    guard start.firstRange(of: Self.gistOpener) != nil else {
+      return streaming && start.firstRange(of: Self.gistOpenerPrefix) != nil ? "" : raw
+    }
+    var text = raw
+    if streaming, let partial = text.firstRange(of: Self.partialTag) {
+      text.removeSubrange(partial)
+    }
+    // Whitespace just inside a document tag is layout (pretty-printed tags), not content.
+    text = text.replacing(Self.spaceAfterOpening) { Self.group($0, 1) }
+      .replacing(Self.spaceBeforeClosing) { Self.group($0, 1) }
+    // A finished term becomes one list item; its fields are joined here, not by global cleanup.
+    text = text.replacing(Self.term) { match in
+      let body = Self.group(match, 1)
+      var fields: [String: String] = [:]
+      let rest = body.replacing(Self.termField) { field in
+        fields[Self.group(field, 1)] = Self.group(field, 2).trimmingCharacters(
+          in: .whitespacesAndNewlines)
+        return ""
+      }.trimmingCharacters(in: .whitespacesAndNewlines)
+      var item = fields["word"].map { $0.isEmpty ? "" : "**\($0)**" } ?? ""
+      if let ipa = fields["ipa"], !ipa.isEmpty { item += (item.isEmpty ? "" : " ") + ipa }
+      var gloss = fields["meaning"] ?? ""
+      if let here = fields["here"], !here.isEmpty {
+        // Chinese and Japanese sentences follow a full stop without a space.
+        let joins = gloss.isEmpty || gloss.last.map { "。！？".contains($0) } == true
+        gloss += joins ? here : " " + here
+      }
+      if !gloss.isEmpty { item += item.isEmpty ? gloss : " — " + gloss }
+      if !rest.isEmpty { item += (item.isEmpty ? "" : " ") + rest }
+      return Self.separator(1) + (item.isEmpty ? "" : "- " + item) + Self.separator(1)
+    }
+    text = text.replacing(Self.documentTag) { match in
+      let closing = !Self.group(match, 1).isEmpty
+      switch Self.group(match, 2) {
+      case "decision", "term": return closing ? Self.separator(1) : Self.separator(1) + "- "
+      case "heading": return closing ? Self.separator(2) : Self.separator(2) + "### "
+      case "word": return "**"
+      case "ipa", "here", "meaning": return closing ? "" : " "
+      default: return Self.separator(2)  // gist, decisions, parts, part, plain, terms
+      }
+    }
+    // An empty decision, term or heading leaves no bare `-` or `###`.
+    text = text.replacing(Self.emptyMark) { Self.group($0, 1) }
+    // Whitespace around the marks becomes the widest break they ask for; the text's own
+    // whitespace elsewhere is untouched.
+    text = text.replacing(Self.separatorRun) { match in
+      let widest = match.output[0].substring.map { $0.filter(\.isNumber).max() } ?? nil
+      return widest == "1" ? "\n" : "\n\n"
+    }
+    text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return ExplainFieldDecoder(input: document).prose(text)
+  }
+
+  private static func separator(_ lines: Int) -> String { "\u{1}\(lines)\u{1}" }
+
+  private static func group(_ match: Regex<AnyRegexOutput>.Match, _ index: Int) -> String {
+    match.output[index].substring.map(String.init) ?? ""
+  }
+
+  private static let tagNames =
+    "gist|decisions|decision|parts|part|heading|plain|terms|term|word|ipa|meaning|here"
+  // Regex is not Sendable; these are immutable and only read.
+  /// `<gist>` as the parser accepts it, including `<gist >` and `<gist">` (#439).
+  nonisolated(unsafe) private static let gistOpener = try! Regex(#"^<\s*gist[\s"']*>"#)
+  nonisolated(unsafe) private static let gistOpenerPrefix = try! Regex(
+    #"^(?:<(?:\s*(?:g(?:i(?:s(?:t[\s"']*)?)?)?)?)?)?$"#)
+  nonisolated(unsafe) private static let partialTag = try! Regex(#"<\s*/?\s*[A-Za-z]*[\s"']*$"#)
+  nonisolated(unsafe) private static let spaceAfterOpening = try! Regex(
+    #"(<\s*(?:"# + tagNames + #")[\s"']*>)\s+"#)
+  nonisolated(unsafe) private static let spaceBeforeClosing = try! Regex(
+    #"\s+(<\s*/\s*(?:"# + tagNames + #")[\s"']*>)"#)
+  nonisolated(unsafe) private static let term = try! Regex(
+    #"<\s*term[\s"']*>((?:(?!<\s*term[\s"']*>).)*?)<\s*/\s*term[\s"']*>"#
+  ).dotMatchesNewlines()
+  nonisolated(unsafe) private static let termField = try! Regex(
+    #"<\s*(word|ipa|meaning|here)[\s"']*>(.*?)<\s*/\s*\1[\s"']*>"#
+  ).dotMatchesNewlines()
+  nonisolated(unsafe) private static let documentTag = try! Regex(
+    #"<\s*(/?)\s*("# + tagNames + #")[\s"']*>"#)
+  nonisolated(unsafe) private static let emptyMark = try! Regex(
+    #"(\x{1}\d\x{1})(?:- |### )(?=\s*(?:\x{1}|$))"#)
+  nonisolated(unsafe) private static let separatorRun = try! Regex(#"\s*(?:\x{1}\d\x{1}\s*)+"#)
 }
 
 public struct ExplainConversation: Sendable, Equatable {
@@ -449,7 +547,11 @@ public enum ExplainRunner {
         question: question, conversation: conversation, settings: settings, mode: mode),
       schema: nil, provider: provider, cancellation: cancellation
     ) {
-      ExplainAnswer(text: $0.snapshot.rawText, eligibility: $0.eligibility, usage: $0.usage)
+      ExplainAnswer(
+        text: ExplainAnswer.displayText(
+          $0.snapshot.rawText, mode: mode, document: conversation.subject.forDocument().input,
+          streaming: false),
+        eligibility: $0.eligibility, usage: $0.usage)
     }
   }
 
@@ -564,15 +666,9 @@ public enum ExplainRunner {
   ) -> AsyncThrowingStream<ExplainUpdate<Result>, any Error> {
     let (stream, continuation) = AsyncThrowingStream<ExplainUpdate<Result>, any Error>.makeStream()
     if let prepared { continuation.yield(.prepared(prepared)) }
-    let task = Task {
+    startProducer(continuation, cancellation: cancellation) {
       continuation.yield(.completed(await operation(continuation)))
       continuation.finish()
-    }
-    continuation.onTermination = { reason in
-      if case .cancelled = reason {
-        cancellation.cancel()
-        task.cancel()
-      }
     }
     return stream
   }

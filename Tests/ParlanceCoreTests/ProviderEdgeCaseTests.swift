@@ -1,8 +1,15 @@
 import Foundation
 import Testing
-import os
 
 @testable import ParlanceCore
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+#if canImport(os)
+  import os
+#endif
 
 struct ProviderEdgeCaseTests {
   @Test(arguments: ProviderPreset.all)
@@ -98,76 +105,78 @@ struct ProviderEdgeCaseTests {
       ])
     #expect(result.error == nil)
   }
-  @Test func totalDeadlineSurvivesHeartbeats() async throws {
-    let clock = ManualClock()
-    let fixture = Fixture(
-      .openai, scripts: [[.data(sse(#"{"choices":[{"delta":{"content":"start"}}]}"#)), .hang]],
-      clock: clock)
-    let probe = Probe(fixture.stream())
-    #expect(try await probe.next() == .text("start"))
-    let task = try await dataTask(fixture)
-    for _ in 0..<11 {
-      clock.advance(by: .seconds(10))
-      deliver(Data(": heartbeat\n\n".utf8), fixture: fixture, task: task)
-    }
-    clock.advance(by: .seconds(10))
-    let result = try await probe.finished()
-    #expect(result.error == .timeout(.total))
-    #expect(result.events == [.text("start")])
-  }
-  @Test func heartbeatExtendsIdle() async throws {
-    let clock = ManualClock()
-    let fixture = Fixture(
-      .openai, scripts: [[.data(sse(#"{"choices":[{"delta":{"content":"start"}}]}"#)), .hang]],
-      clock: clock)
-    let probe = Probe(fixture.stream())
-    #expect(try await probe.next() == .text("start"))
-    let task = try await dataTask(fixture)
-    clock.advance(by: .seconds(14))
-    deliver(Data(": heartbeat\n\n".utf8), fixture: fixture, task: task)
-    // The heartbeat must have re-armed the idle timer to 14s + 15s before time moves past the old deadline.
-    try await clock.waitForSleeper(at: .seconds(29))
-    clock.advance(by: .seconds(14))
-    deliver(
-      sse(#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#), fixture: fixture, task: task)
-    deliver(sse("[DONE]"), fixture: fixture, task: task)
-    #expect(try await probe.finished().events == [.text("start"), .finished(.stop)])
-  }
-  @Test(arguments: [false, true])
-  func dropsLateBytesAfterTerminalRecorded(drain: Bool) async throws {
-    let clock = ManualClock()
-    let fixture = Fixture(
-      .openai,
-      scripts: [
-        drain
-          ? [
-            .data(sse(#"{"choices":[{"delta":{"content":"start"},"finish_reason":"stop"}]}"#)),
-            .hang,
-          ] : [.hang]
-      ], clock: clock)
-    let taskBox = OSAllocatedUnfairLock<URLSessionDataTask?>(initialState: nil)
-    var provider = fixture.provider
-    provider.afterTerminalRecorded = {
-      if let task = taskBox.withLock({ $0 }) {
-        deliver(sse(#"{"choices":[{"delta":{"content":"late"}}]}"#), fixture: fixture, task: task)
-        deliver(
-          sse(#"{"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":9}}"#),
-          fixture: fixture, task: task)
-      }
-    }
-    let probe = Probe(provider.stream(sampleRequest, cancellation: LLMCancellation()))
-    if drain {
+  #if canImport(Darwin)
+    @Test func totalDeadlineSurvivesHeartbeats() async throws {
+      let clock = ManualClock()
+      let fixture = Fixture(
+        .openai, scripts: [[.data(sse(#"{"choices":[{"delta":{"content":"start"}}]}"#)), .hang]],
+        clock: clock)
+      let probe = Probe(fixture.stream())
       #expect(try await probe.next() == .text("start"))
-    } else {
-      try await fixture.waitForRequests(1)
+      let task = try await dataTask(fixture)
+      for _ in 0..<11 {
+        clock.advance(by: .seconds(10))
+        deliver(Data(": heartbeat\n\n".utf8), fixture: fixture, task: task)
+      }
+      clock.advance(by: .seconds(10))
+      let result = try await probe.finished()
+      #expect(result.error == .timeout(.total))
+      #expect(result.events == [.text("start")])
     }
-    let task = try await dataTask(fixture)
-    taskBox.withLock { $0 = task }
-    clock.advance(by: drain ? .seconds(2) : HTTPProvider.Limits.firstToken)
-    let result = try await probe.finished()
-    #expect(result.events == (drain ? [.text("start"), .finished(.stop)] : []))
-    #expect(result.error == (drain ? nil : .timeout(.firstToken)))
-  }
+    @Test func heartbeatExtendsIdle() async throws {
+      let clock = ManualClock()
+      let fixture = Fixture(
+        .openai, scripts: [[.data(sse(#"{"choices":[{"delta":{"content":"start"}}]}"#)), .hang]],
+        clock: clock)
+      let probe = Probe(fixture.stream())
+      #expect(try await probe.next() == .text("start"))
+      let task = try await dataTask(fixture)
+      clock.advance(by: .seconds(14))
+      deliver(Data(": heartbeat\n\n".utf8), fixture: fixture, task: task)
+      // The heartbeat must have re-armed the idle timer to 14s + 15s before time moves past the old deadline.
+      try await clock.waitForSleeper(at: .seconds(29))
+      clock.advance(by: .seconds(14))
+      deliver(
+        sse(#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#), fixture: fixture, task: task)
+      deliver(sse("[DONE]"), fixture: fixture, task: task)
+      #expect(try await probe.finished().events == [.text("start"), .finished(.stop)])
+    }
+    @Test(arguments: [false, true])
+    func dropsLateBytesAfterTerminalRecorded(drain: Bool) async throws {
+      let clock = ManualClock()
+      let fixture = Fixture(
+        .openai,
+        scripts: [
+          drain
+            ? [
+              .data(sse(#"{"choices":[{"delta":{"content":"start"},"finish_reason":"stop"}]}"#)),
+              .hang,
+            ] : [.hang]
+        ], clock: clock)
+      let taskBox = OSAllocatedUnfairLock<URLSessionDataTask?>(initialState: nil)
+      var provider = fixture.provider
+      provider.afterTerminalRecorded = {
+        if let task = taskBox.withLock({ $0 }) {
+          deliver(sse(#"{"choices":[{"delta":{"content":"late"}}]}"#), fixture: fixture, task: task)
+          deliver(
+            sse(#"{"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":9}}"#),
+            fixture: fixture, task: task)
+        }
+      }
+      let probe = Probe(provider.stream(sampleRequest, cancellation: LLMCancellation()))
+      if drain {
+        #expect(try await probe.next() == .text("start"))
+      } else {
+        try await fixture.waitForRequests(1)
+      }
+      let task = try await dataTask(fixture)
+      taskBox.withLock { $0 = task }
+      clock.advance(by: drain ? .seconds(2) : HTTPProvider.Limits.firstToken)
+      let result = try await probe.finished()
+      #expect(result.events == (drain ? [.text("start"), .finished(.stop)] : []))
+      #expect(result.error == (drain ? nil : .timeout(.firstToken)))
+    }
+  #endif
   @Test func consumerStopsAndCancels() async throws {
     let fixture = Fixture(
       .openai, scripts: [[.data(sse(#"{"choices":[{"delta":{"content":"start"}}]}"#)), .hang]])
@@ -209,46 +218,52 @@ struct ProviderEdgeCaseTests {
     #expect(fixture.requests.isEmpty)
   }
 }
-func dataTask(_ fixture: Fixture) async throws -> URLSessionDataTask {
-  let tasks = try await bounded {
-    await withCheckedContinuation { continuation in
-      fixture.session.getAllTasks { continuation.resume(returning: $0) }
+// Manual delivery calls the task's own delegate, which only Darwin's URLSession uses; the timer
+// logic these tests drive is shared by both platforms.
+#if canImport(Darwin)
+  func dataTask(_ fixture: Fixture) async throws -> URLSessionDataTask {
+    let tasks = try await bounded {
+      await withCheckedContinuation { continuation in
+        fixture.session.getAllTasks { continuation.resume(returning: $0) }
+      }
     }
+    let task = try #require(tasks.first as? URLSessionDataTask)
+    // Manual delegate delivery starts with its response callback; URLProtocol delivery is asynchronous.
+    let response = HTTPURLResponse(
+      url: task.originalRequest!.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+      headerFields: ["Content-Type": "text/event-stream"])!
+    func deliverResponse() {
+      (task.delegate as? any URLSessionDataDelegate)?.urlSession?(
+        fixture.session, dataTask: task, didReceive: response,
+        completionHandler: { disposition in
+          #expect(disposition == .allow)
+        })
+    }
+    deliverResponse()
+    return task
   }
-  let task = try #require(tasks.first as? URLSessionDataTask)
-  // Manual delegate delivery starts with its response callback; URLProtocol delivery is asynchronous.
-  let response = HTTPURLResponse(
-    url: task.originalRequest!.url!, statusCode: 200, httpVersion: "HTTP/1.1",
-    headerFields: ["Content-Type": "text/event-stream"])!
-  func deliverResponse() {
-    (task.delegate as? any URLSessionDataDelegate)?.urlSession?(
-      fixture.session, dataTask: task, didReceive: response,
-      completionHandler: { disposition in
-        #expect(disposition == .allow)
-      })
+  // Invoke the stub's delivery path synchronously so the timer hook returns only after handling data.
+  func deliver(_ data: Data, fixture: Fixture, task: URLSessionDataTask) {
+    let delegate = task.delegate as? any URLSessionDataDelegate
+    #expect(delegate != nil)
+    delegate?.urlSession?(fixture.session, dataTask: task, didReceive: data)
   }
-  deliverResponse()
-  return task
-}
-// Invoke the stub's delivery path synchronously so the timer hook returns only after handling data.
-func deliver(_ data: Data, fixture: Fixture, task: URLSessionDataTask) {
-  let delegate = task.delegate as? any URLSessionDataDelegate
-  #expect(delegate != nil)
-  delegate?.urlSession?(fixture.session, dataTask: task, didReceive: data)
-}
+#endif
 extension ProviderEdgeCaseTests {
-  @Test func heartbeatDoesNotExtendFirstToken() async throws {
-    let clock = ManualClock()
-    let fixture = Fixture(.openai, scripts: [[.hang]], clock: clock)
-    let probe = Probe(fixture.stream())
-    try await fixture.waitForRequests(1)
-    let task = try await dataTask(fixture)
-    clock.advance(by: HTTPProvider.Limits.firstToken - .seconds(1))
-    deliver(Data(":heartbeat\n\n".utf8), fixture: fixture, task: task)
-    clock.advance(by: .seconds(1))
-    #expect(try await probe.finished().error == .timeout(.firstToken))
-    #expect(fixture.requests.count == 1)
-  }
+  #if canImport(Darwin)
+    @Test func heartbeatDoesNotExtendFirstToken() async throws {
+      let clock = ManualClock()
+      let fixture = Fixture(.openai, scripts: [[.hang]], clock: clock)
+      let probe = Probe(fixture.stream())
+      try await fixture.waitForRequests(1)
+      let task = try await dataTask(fixture)
+      clock.advance(by: HTTPProvider.Limits.firstToken - .seconds(1))
+      deliver(Data(":heartbeat\n\n".utf8), fixture: fixture, task: task)
+      clock.advance(by: .seconds(1))
+      #expect(try await probe.finished().error == .timeout(.firstToken))
+      #expect(fixture.requests.count == 1)
+    }
+  #endif
   @Test(arguments: ["5", "Wed, 21 Oct 2015 07:28:00 GMT", "1.5", "-1"])
   func retryAfterParsing(header: String) async throws {
     let clock = ManualClock()
@@ -277,30 +292,32 @@ extension ProviderEdgeCaseTests {
     #expect(try await probe.finished().error == .emptyResponse)
     #expect(fixture.requests.count == 2)
   }
-  @Test func usageDrainReplacesTotalDeadline() async throws {
-    let clock = ManualClock()
-    let fixture = Fixture(
-      .openai, scripts: [[.data(sse(#"{"choices":[{"delta":{"content":"start"}}]}"#)), .hang]],
-      clock: clock)
-    let probe = Probe(fixture.stream())
-    #expect(try await probe.next() == .text("start"))
-    let task = try await dataTask(fixture)
-    for _ in 0..<11 {
-      clock.advance(by: .seconds(10))
-      deliver(Data(": heartbeat\n\n".utf8), fixture: fixture, task: task)
+  #if canImport(Darwin)
+    @Test func usageDrainReplacesTotalDeadline() async throws {
+      let clock = ManualClock()
+      let fixture = Fixture(
+        .openai, scripts: [[.data(sse(#"{"choices":[{"delta":{"content":"start"}}]}"#)), .hang]],
+        clock: clock)
+      let probe = Probe(fixture.stream())
+      #expect(try await probe.next() == .text("start"))
+      let task = try await dataTask(fixture)
+      for _ in 0..<11 {
+        clock.advance(by: .seconds(10))
+        deliver(Data(": heartbeat\n\n".utf8), fixture: fixture, task: task)
+      }
+      clock.advance(by: .seconds(9))
+      deliver(
+        sse(#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#), fixture: fixture, task: task)
+      // Disarming cancels the total timer synchronously, so once the drain sleeper (121s) exists there
+      // must be no sleeper left at the total deadline (120s); a missing disarm fails here, not by a race.
+      try await clock.waitForSleeper(at: .seconds(121))
+      #expect(!clock.hasSleeper(at: .seconds(120)))
+      clock.advance(by: .seconds(2))
+      let result = try await probe.finished()
+      #expect(result.events == [.text("start"), .finished(.stop)])
+      #expect(result.error == nil)
     }
-    clock.advance(by: .seconds(9))
-    deliver(
-      sse(#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#), fixture: fixture, task: task)
-    // Disarming cancels the total timer synchronously, so once the drain sleeper (121s) exists there
-    // must be no sleeper left at the total deadline (120s); a missing disarm fails here, not by a race.
-    try await clock.waitForSleeper(at: .seconds(121))
-    #expect(!clock.hasSleeper(at: .seconds(120)))
-    clock.advance(by: .seconds(2))
-    let result = try await probe.finished()
-    #expect(result.events == [.text("start"), .finished(.stop)])
-    #expect(result.error == nil)
-  }
+  #endif
   @Test func midLineCloseIsTransport() async throws {
     let fixture = Fixture(
       .openai,

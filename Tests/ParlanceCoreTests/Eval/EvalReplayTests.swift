@@ -3,6 +3,10 @@ import Testing
 
 @testable import ParlanceCore
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 struct EvalReplayTests {
   @Test func caseInventory() throws {
     let rewrites = try EvalFiles.cases(.rewrite)

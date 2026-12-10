@@ -1,7 +1,15 @@
-import Dispatch
 import Foundation
 import ParlanceCore
-import os
+
+#if canImport(Darwin)
+  import Dispatch
+#else
+  // Linux's Dispatch has no Sendable annotations.
+  @preconcurrency import Dispatch
+#endif
+#if canImport(os)
+  import os
+#endif
 
 /// Monotonic time and one-second notifications. Tests advance both without sleeping.
 public struct CLIRequestClock: Sendable {

@@ -103,7 +103,8 @@ public struct Fix: AsyncParsableCommand {
       targetLanguage: target ?? config.targetLanguage ?? "en",
       nativeLanguage: native ?? config.nativeLanguage ?? "zh-Hans", tone: tone,
       includeFixes: config.fixes ?? true, mode: mode,
-      glossaryEnabled: !noGlossary && (config.glossary ?? true), formality: formality)
+      glossaryEnabled: !noGlossary && (config.glossary ?? true), formality: formality,
+      fixesNote: resolved.profile?.fixesNote ?? false)
     func timing(strictRetried: Bool = false) -> [String: JSONValue] {
       [
         "first_token_ms": firstToken.map { .number(milliseconds($0)) } ?? .null,

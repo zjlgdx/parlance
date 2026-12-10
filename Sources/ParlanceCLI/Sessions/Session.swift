@@ -36,13 +36,7 @@ public struct Session: AsyncParsableCommand {
       let config = try CLIConfiguration.load(environment)
       var resolved = try config.resolve(
         provider, model: model, reasoning: reasoning, environment: environment)
-      // A digest is a few short lines, and the reader is waiting beside the agent: unless effort or
-      // thinking was chosen, ask without thinking where the model allows it.
-      if !full, !resolved.reasoning.isSet {
-        var quick = resolved
-        quick.reasoning.thinking = .off
-        if quick.reasoningValidationError() == nil { resolved = quick }
-      }
+      if !full { applyDigestReasoningDefault(to: &resolved) }
       resolved.apiKey = try await KeyLookup(
         preset: resolved.preset, baseURL: resolved.baseURL,
         command: config.providers?[resolved.preset.id]?.apiKeyCommand, environment: environment

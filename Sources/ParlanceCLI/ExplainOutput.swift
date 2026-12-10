@@ -6,6 +6,9 @@ struct ExplainOutput {
   let json: Bool
   let color: Bool
   let mode: ExplainMode
+  let events: ExplainJSONStream?
+  var eventFields = Set<String>()
+  var eventItems: [String: Int] = [:]
   private var rendered = Set<[Int]>()
   private var wroteSection = false
   /// Digest progress: how many items of each group are on screen, and the group last written.
@@ -21,10 +24,14 @@ struct ExplainOutput {
   var nativeLanguage = "en"
   var settings = ExplainSettings()
 
-  init(environment: CLIEnvironment, json: Bool, noColor: Bool, mode: ExplainMode = .quick) {
+  init(
+    environment: CLIEnvironment, json: Bool, noColor: Bool, mode: ExplainMode = .quick,
+    events: ExplainJSONStream? = nil
+  ) {
     self.environment = environment
     self.json = json
     self.mode = mode
+    self.events = events
     color =
       environment.stdoutIsTTY && !noColor
       && (environment.variables["NO_COLOR"] ?? "").isEmpty
@@ -32,6 +39,8 @@ struct ExplainOutput {
   }
 
   mutating func startOperation() {
+    eventFields.removeAll()
+    eventItems.removeAll()
     rendered.removeAll()
     wroteSection = false
     digestWritten = [0, 0, 0]
@@ -44,7 +53,7 @@ struct ExplainOutput {
   }
 
   mutating func render(_ snapshot: SectionsSnapshot) {
-    guard mode != .digest && environment.stdoutIsTTY && !json else { return }
+    guard mode != .digest && environment.stdoutIsTTY && !json && events == nil else { return }
     guard mode == .document else {
       for (index, section) in displayed(snapshot).sections.enumerated()
       where section.isClosed && rendered.insert([index]).inserted {
@@ -185,7 +194,7 @@ struct ExplainOutput {
   }
 
   mutating func finishOperation(_ snapshot: SectionsSnapshot, eligibility: Eligibility) {
-    guard mode != .digest && environment.stdoutIsTTY && !json,
+    guard mode != .digest && environment.stdoutIsTTY && !json && events == nil,
       eligibility != .incomplete(.error(.aborted))
     else {
       return
@@ -209,15 +218,26 @@ struct ExplainOutput {
   func complete(
     quick: ExplainQuick?, deep: [ExplainDeep], diagnostic: RewriteDiagnostic?,
     section: ExplainDeepSection?, provider: ResolvedProvider, timing: [String: JSONValue],
-    document: ExplainDocument? = nil
+    document: ExplainDocument? = nil, digest: ExplainDigest? = nil
   ) throws {
-    if json {
+    if json || events != nil {
       try writeJSON(
         quick: quick, deep: deep, diagnostic: diagnostic, section: section,
-        provider: provider, timing: timing, document: document)
+        provider: provider, timing: timing, document: document, digest: digest)
     } else if environment.stdoutIsTTY {
       if let diagnostic, let section {
         write("\(section.rawValue): \(diagnostic.message)")
+      }
+    } else if diagnostic == nil, let digest, digest.eligibility == .eligible,
+      let decoded = digest.sections
+    {
+      let sections = DigestDisplay(decoded)
+      if !digestTermsOnly {
+        if !sections.gist.isEmpty { write(sections.gist) }
+        for ask in sections.asks { write("→ " + ask) }
+      }
+      for term in sections.terms {
+        write("· " + term.word + termDescription(meaning: term.meaning, here: term.here))
       }
     } else if diagnostic == nil, let sections = document?.sections {
       for name in ["gist", "decisions", "parts", "terms"] {
@@ -238,11 +258,21 @@ struct ExplainOutput {
   private func writeJSON(
     quick: ExplainQuick?, deep: [ExplainDeep], diagnostic: RewriteDiagnostic?,
     section: ExplainDeepSection?, provider: ResolvedProvider, timing: [String: JSONValue],
-    document: ExplainDocument?
+    document: ExplainDocument?, digest: ExplainDigest?
   ) throws {
     func safe(_ text: String) -> JSONValue { .string(TerminalText.display(text)) }
     var body: JSONValue = .null
-    if diagnostic == nil, let sections = document?.sections {
+    if diagnostic == nil, let digest, digest.eligibility == .eligible,
+      let decoded = digest.sections
+    {
+      let sections = DigestDisplay(decoded)
+      body = .object([
+        "glossary": glossaryJSON(digest.subject.glossary),
+        "gist": safe(digestTermsOnly ? "" : sections.gist),
+        "asks": .array(digestTermsOnly ? [] : sections.asks.map(safe)),
+        "terms": .array(sections.terms.map(Self.termJSON)),
+      ])
+    } else if diagnostic == nil, let sections = document?.sections {
       body = .object([
         "glossary": glossaryJSON(document?.subject.glossary ?? []),
         "gist": safe(sections.gist), "decisions": .array(sections.decisions.map(safe)),
@@ -303,13 +333,19 @@ struct ExplainOutput {
         "prompt_tokens": .integer(usages.reduce(0) { $0 + $1.promptTokens }),
         "completion_tokens": .integer(usages.reduce(0) { $0 + $1.completionTokens }),
       ])
-    let object = JSONValue.object([
+    var fields: [String: JSONValue] = [
       "schema": .integer(1), "command": .string("explain"),
       "mode": .string(mode.rawValue),
       "status": .string(diagnostic == nil ? "ok" : "error"),
       "provider": .string(provider.preset.id), "model": .string(safeConfigValue(provider.model)),
       "result": body, "fallback": .null, "usage": usage, "timing": .object(timing), "error": error,
-    ])
-    environment.stdout(String(decoding: try JSONEncoder().encode(object), as: UTF8.self) + "\n")
+    ]
+    if let events {
+      fields["type"] = .string("result")
+      try events.write(fields)
+    } else {
+      environment.stdout(
+        String(decoding: try JSONEncoder().encode(JSONValue.object(fields)), as: UTF8.self) + "\n")
+    }
   }
 }

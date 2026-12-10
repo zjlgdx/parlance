@@ -1,6 +1,20 @@
-import Darwin
 import Foundation
-import os
+import ParlanceCore
+
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#endif
+#if canImport(os)
+  import os
+#endif
+#if canImport(Darwin)
+  import Dispatch
+#else
+  // Linux's Dispatch has no Sendable annotations.
+  @preconcurrency import Dispatch
+#endif
 
 public struct APIKeyCommandResult: Sendable {
   public enum Termination: Sendable, Equatable {
@@ -59,7 +73,11 @@ enum APIKeyCommand {
       for fd in output + error { close(fd) }
       return .init(termination: .launchFailed)
     }
-    var actions: posix_spawn_file_actions_t?
+    #if canImport(Darwin)
+      var actions: posix_spawn_file_actions_t?
+    #else
+      var actions = posix_spawn_file_actions_t()
+    #endif
     posix_spawn_file_actions_init(&actions)
     defer { posix_spawn_file_actions_destroy(&actions) }
     posix_spawn_file_actions_adddup2(&actions, input, STDIN_FILENO)
@@ -75,7 +93,11 @@ enum APIKeyCommand {
     var envp: [UnsafeMutablePointer<CChar>?] = envStrings.map { $0 } + [nil]
     // Swift executor threads may block signals. Do not pass that thread-local mask to a helper:
     // it must still receive SIGINT from the terminal and termination signals sent to it.
-    var attributes: posix_spawnattr_t?
+    #if canImport(Darwin)
+      var attributes: posix_spawnattr_t?
+    #else
+      var attributes = posix_spawnattr_t()
+    #endif
     guard posix_spawnattr_init(&attributes) == 0 else {
       for fd in [input] + output + error { close(fd) }
       return .init(termination: .launchFailed)

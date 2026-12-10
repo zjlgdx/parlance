@@ -2,9 +2,12 @@ import ArgumentParser
 import Foundation
 import ParlanceCore
 import Testing
-import os
 
 @testable import ParlanceCLI
+
+#if canImport(os)
+  import os
+#endif
 
 private let validReply =
   "<best>Ship it.</best><gloss>发布。</gloss><alts><alt><text>Release it.</text><note>正式</note></alt></alts>"
@@ -397,11 +400,17 @@ struct FixCommandTests {
       #expect(!harness.error.contains("gateway.example"))
       #expect(!harness.error.contains("fake"))
     }
-    let accepted: [(String, String?)] = [
-      ("http://gateway.example/v1", nil), ("http://localhost:11434/v1", "fake-key"),
-      ("http://127.0.0.1:11434/v1", "fake-key"), ("http://[::1]:11434/v1", "fake-key"),
-      ("https://gateway.example/v1", "fake-key"),
-    ]
+    #if canImport(FoundationNetworking)
+      // FoundationNetworking cannot reach IPv6 literals; ConfigurationTests.ipv6BaseURLs covers it.
+      let ipv6: [(String, String?)] = []
+    #else
+      let ipv6: [(String, String?)] = [("http://[::1]:11434/v1", "fake-key")]
+    #endif
+    let accepted: [(String, String?)] =
+      [
+        ("http://gateway.example/v1", nil), ("http://localhost:11434/v1", "fake-key"),
+        ("http://127.0.0.1:11434/v1", "fake-key"), ("https://gateway.example/v1", "fake-key"),
+      ] + ipv6
     for (base, key) in accepted {
       var variables: [String: String] = [:]
       if let key { variables["PARLANCE_API_KEY"] = key }
@@ -435,6 +444,35 @@ struct FixCommandTests {
       #expect(await openSection.run(outputTTY: true) != 0)
       #expect(openSection.output.contains("<best>Ship it.</best><gloss>open"))
     }
+  }
+
+  /// #528: the fixes note follows the resolved model's profile: deepseek-flash only.
+  @Test func fixesNoteFollowsTheModel() async {
+    for (arguments, variables, noted) in [
+      (["fix", "this test fail"], ["DEEPSEEK_API_KEY": "fake-key"], true),
+      (
+        ["fix", "this test fail", "--model", "deepseek-v4-pro"], ["DEEPSEEK_API_KEY": "fake-key"],
+        false
+      ),
+      (["fix", "this test fail"], ["OPENAI_API_KEY": "fake-key"], false),
+      (["fix", "这个测试失败"], ["DEEPSEEK_API_KEY": "fake-key"], false),
+    ] {
+      let harness = FixHarness()
+      #expect(await harness.run(arguments, variables: variables) == 0)
+      let draft = arguments[1]
+      #expect(
+        harness.provider.recordedRequests.first?.messages.last?.content
+          == draft + (noted ? RewritePrompt.fixesNote : ""), "\(arguments) \(variables)")
+    }
+    // The flag comes from the preset's profile, not the model name: compatible has no profiles.
+    let compatible = FixHarness()
+    #expect(
+      await compatible.run(
+        ["fix", "this test fail", "--provider", "compatible", "--model", "deepseek-flash"],
+        variables: [:], config: "[providers.compatible]\nbase_url = 'http://localhost:11434/v1'")
+        == 0)
+    #expect(compatible.state.withLock { $0.resolved?.model } == "deepseek-flash")
+    #expect(compatible.provider.recordedRequests.first?.messages.last?.content == "this test fail")
   }
 
   @Test func presetsAndRequestSettings() async throws {

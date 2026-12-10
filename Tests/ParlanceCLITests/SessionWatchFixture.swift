@@ -1,8 +1,11 @@
 import Foundation
 import ParlanceCore
-import os
 
 @testable import ParlanceCLI
+
+#if canImport(os)
+  import os
+#endif
 
 /// Continuation-based observations: tests advance clocks and await events, without polling.
 final class WatchCounter: Sendable {

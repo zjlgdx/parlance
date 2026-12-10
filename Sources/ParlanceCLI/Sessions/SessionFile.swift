@@ -1,4 +1,5 @@
 import Foundation
+import ParlanceCore
 
 public struct SessionFileStatus: Equatable, Sendable {
   public let device: UInt64

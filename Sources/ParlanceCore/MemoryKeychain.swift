@@ -1,6 +1,12 @@
 import Foundation
-import Security
-import os
+
+#if canImport(Security)
+  import Security
+#endif
+
+#if canImport(os)
+  import os
+#endif
 
 /// In-memory storage with persistent, per-account failures for CLI and App tests. Each operation
 /// branches the way `KeychainStore` does: `exists` reports an injected `.notFound` as `false`, and an

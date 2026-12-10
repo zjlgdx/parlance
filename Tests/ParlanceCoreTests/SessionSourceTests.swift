@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import ParlanceCLI
+@testable import ParlanceCore
 
 struct SessionSourceTests {
   @Test func claudeFiltersBlocksAndGroupsOnlyTheFinalMessage() throws {
@@ -64,7 +64,7 @@ struct SessionSourceTests {
       ["type": "unknown", "text": "HIDDEN UNKNOWN"],
     ]
     try fixture.claude(records, tail: "not json\n{\"type\":\"assistant\"")
-    let source = ClaudeSessionSource(environment: fixture.environment)
+    let source = ClaudeSessionSource(access: fixture.access)
     let session = try #require(source.sessions(cwd: fixture.cwd).first)
     let turns = try source.turns(in: session)
     #expect(
@@ -77,6 +77,24 @@ struct SessionSourceTests {
     #expect(!String(describing: turns).contains("HIDDEN"))
   }
 
+  @Test func claudeRemovesSystemReminderFollowedByCombiningMark() throws {
+    // The block is removed by code point, so a mark after the closing tag does not keep it.
+    let fixture = try SessionFixture()
+    defer { fixture.remove() }
+    try fixture.claude([
+      SessionFixture.user(
+        "question <system-reminder>HIDDEN</system-reminder>\u{301} end", id: "u"),
+      SessionFixture.assistant("Visible answer", id: "a"),
+    ])
+    let source = ClaudeSessionSource(access: fixture.access)
+    let session = try #require(source.sessions(cwd: fixture.cwd).first)
+    #expect(
+      try source.turns(in: session) == [
+        SessionTurn(
+          index: 1, prompt: "question \u{301} end", reply: "Visible answer", complete: true)
+      ])
+  }
+
   @Test(arguments: [
     "<command-message>", "<command-name>", "<local-command-stdout>", "<system-reminder>",
   ])
@@ -87,7 +105,7 @@ struct SessionSourceTests {
       SessionFixture.user(prefix + "ignored", id: "u"),
       SessionFixture.assistant("Visible answer", id: "a"),
     ])
-    let source = ClaudeSessionSource(environment: fixture.environment)
+    let source = ClaudeSessionSource(access: fixture.access)
     let session = try #require(source.sessions(cwd: fixture.cwd).first)
     #expect(
       try source.turns(in: session) == [
@@ -144,7 +162,7 @@ struct SessionSourceTests {
       SessionFixture.codexUser("Pending question."),
     ]
     try fixture.codex(records, mode: mode, tail: "malformed\n{\"type\":")
-    let source = CodexSessionSource(environment: fixture.environment)
+    let source = CodexSessionSource(access: fixture.access)
     let session = try #require(source.sessions(cwd: fixture.cwd).first)
     let turns = try source.turns(in: session)
     #expect(
@@ -167,7 +185,7 @@ struct SessionSourceTests {
     try fixture.claude([["cwd": "/fictional-project", "type": "system"]], id: "collision")
     let date = Date(timeIntervalSince1970: 1234)
     try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
-    let claude = ClaudeSessionSource(environment: fixture.environment)
+    let claude = ClaudeSessionSource(access: fixture.access)
     let sessions = try claude.sessions(cwd: fixture.cwd)
     #expect(sessions.count == 1)
     #expect(sessions.first?.id == "aaaaaaaa-1111")
@@ -178,22 +196,22 @@ struct SessionSourceTests {
     let root = fixture.home.appendingPathComponent("custom-codex")
     try fixture.codex([], root: root)
     try fixture.codex([], id: "other", cwd: "/elsewhere", root: root)
-    var environment = fixture.environment
+    var environment = fixture.access
     environment.variables["CODEX_HOME"] = root.path
     #expect(
-      try CodexSessionSource(environment: environment).sessions(cwd: fixture.cwd).map(\.id) == [
+      try CodexSessionSource(access: environment).sessions(cwd: fixture.cwd).map(\.id) == [
         "bbbbbbbb-2222"
       ])
     #expect(
-      try CodexSessionSource(environment: fixture.environment).sessions(cwd: fixture.cwd).isEmpty)
+      try CodexSessionSource(access: fixture.access).sessions(cwd: fixture.cwd).isEmpty)
   }
 
   @Test func codexDiscoveryStopsAtFirstMetadata() throws {
     let fixture = try SessionFixture()
     defer { fixture.remove() }
     try fixture.codex([])
-    var environment = fixture.environment
-    environment.readSessionLines = { _, visit in
+    var environment = fixture.access
+    environment.readLines = { _, visit in
       let data = try JSONSerialization.data(
         withJSONObject: SessionFixture.codexRecord(
           "session_meta",
@@ -202,7 +220,7 @@ struct SessionSourceTests {
           ]))
       #expect(!visit(data))
     }
-    #expect(try CodexSessionSource(environment: environment).sessions(cwd: fixture.cwd).isEmpty)
+    #expect(try CodexSessionSource(access: environment).sessions(cwd: fixture.cwd).isEmpty)
   }
 
   @Test func lineReaderCrossesChunksAndIgnoresUnterminatedRecord() throws {
@@ -229,25 +247,27 @@ struct SessionSourceTests {
     let first = SessionTurn(index: 1, prompt: "older", reply: "old answer", complete: true)
     let latest = SessionTurn(
       index: 2, prompt: "newer", reply: String(repeating: "界", count: 5500), complete: true)
-    let context = SessionInput.context([first, latest])
+    let context = SessionTranscript.context([first, latest])
     #expect(context.hasPrefix("界") && context.hasSuffix("界"))
     #expect(!context.contains("older"))
-    #expect(context.utf8.count > CommandInput.contextBytes - 64)
-    #expect(context.utf8.count <= CommandInput.contextBytes)
+    #expect(context.utf8.count > ExplainContext.marginBytes - 64)
+    #expect(context.utf8.count <= ExplainContext.marginBytes)
     let huge = SessionTurn(
       index: 3, prompt: "boundary", reply: String(repeating: "界", count: 349_520), complete: true)
-    let attached = SessionInput.attachment([first, huge, latest])
-    #expect(attached == SessionInput.dialogue(latest))
+    let attached = SessionTranscript.attachment([first, huge, latest])
+    #expect(attached == SessionTranscript.dialogue(latest))
     #expect(!attached.contains("boundary"))
-    #expect(SessionInput.attachment([huge]).isEmpty)
+    #expect(SessionTranscript.attachment([huge]).isEmpty)
     let exact = SessionTurn(
       index: 5, prompt: nil,
-      reply: String(repeating: "x", count: SessionInput.attachmentBytes - "Assistant: ".utf8.count),
+      reply: String(
+        repeating: "x", count: SessionTranscript.attachmentBytes - "Assistant: ".utf8.count),
       complete: true)
-    #expect(SessionInput.attachment([first, exact]).utf8.count == SessionInput.attachmentBytes)
+    #expect(
+      SessionTranscript.attachment([first, exact]).utf8.count == SessionTranscript.attachmentBytes)
     let incomplete = SessionTurn(
       index: 4, prompt: "pending", reply: "HIDDEN PARTIAL", complete: false)
-    #expect(SessionInput.dialogue(incomplete) == "User: pending")
+    #expect(SessionTranscript.dialogue(incomplete) == "User: pending")
   }
 }
 
@@ -262,7 +282,7 @@ extension SessionSourceTests {
       SessionFixture.user("Question.", id: "u"), first,
       SessionFixture.assistant("HIDDEN OTHER MESSAGE", id: "other-message", stop: "tool_use"), last,
     ])
-    let source = ClaudeSessionSource(environment: fixture.environment)
+    let source = ClaudeSessionSource(access: fixture.access)
     let session = try #require(source.sessions(cwd: fixture.cwd).first)
     #expect(
       try source.turns(in: session) == [
@@ -280,7 +300,7 @@ extension SessionSourceTests {
       SessionFixture.codexRecord("turn_context", ["turn_id": "new"]),
       SessionFixture.complete("new", "New answer."),
     ])
-    let source = CodexSessionSource(environment: fixture.environment)
+    let source = CodexSessionSource(access: fixture.access)
     let session = try #require(source.sessions(cwd: fixture.cwd).first)
     #expect(
       try source.turns(in: session) == [

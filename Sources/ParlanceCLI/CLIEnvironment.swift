@@ -1,6 +1,11 @@
-import Darwin
 import Foundation
 import ParlanceCore
+
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#endif
 
 public struct CLIEnvironment: Sendable {
   @TaskLocal public static var override: CLIEnvironment?
@@ -35,6 +40,9 @@ public struct CLIEnvironment: Sendable {
   public var homeDirectory: String
   public var readConfig: @Sendable (String) throws -> Data?
   public var makeKeychain: @Sendable (Bool) -> any KeychainStoring
+  /// False where the system has no Keychain (Linux): keys come only from the environment and
+  /// `api_key_cmd`, and `pl auth set` stops before reading a key.
+  public var keychainAvailable = true
   public var runKeyCommand: @Sendable (String, TimeInterval) async -> APIKeyCommandResult
   public var readPassphrase: @Sendable () throws -> String
   public var readKeyLine: @Sendable () throws -> Data
@@ -108,6 +116,13 @@ public struct CLIEnvironment: Sendable {
     self.exitImmediately = exitImmediately
   }
 
+  var sessionFileAccess: SessionFileAccess {
+    SessionFileAccess(
+      homeDirectory: homeDirectory, variables: variables,
+      listDirectory: listSessionDirectory, modificationDate: sessionModificationDate,
+      readLines: readSessionLines)
+  }
+
   public static var current: CLIEnvironment {
     if let override { return override }
     let variables = ProcessInfo.processInfo.environment
@@ -119,7 +134,12 @@ public struct CLIEnvironment: Sendable {
       },
       stdout: { FileHandle.standardOutput.write(Data($0.utf8)) },
       stderr: { FileHandle.standardError.write(Data($0.utf8)) },
-      makeProvider: { HTTPProvider(provider: $0, session: .shared) },
+      makeProvider: { provider in
+        #if canImport(FoundationNetworking)
+          CLIProxyEnvironment.excludeLoopback(provider.baseURL)
+        #endif
+        return HTTPProvider(provider: provider, session: .shared)
+      },
       interruptSource: .process, exitImmediately: { _exit($0) },
       homeDirectory: FileManager.default.homeDirectoryForCurrentUser.path,
       readConfig: { path in
@@ -130,13 +150,19 @@ public struct CLIEnvironment: Sendable {
       makeKeychain: { KeychainStore(allowsInteraction: $0) },
       runKeyCommand: { await APIKeyCommand.run($0, timeout: $1, environment: variables) },
       readPassphrase: {
-        var buffer = [CChar](repeating: 0, count: 8192)
-        guard
-          readpassphrase("API key: ", &buffer, buffer.count, RPP_ECHO_OFF | RPP_REQUIRE_TTY) != nil
-        else {
+        #if canImport(Darwin)
+          var buffer = [CChar](repeating: 0, count: 8192)
+          guard
+            readpassphrase("API key: ", &buffer, buffer.count, RPP_ECHO_OFF | RPP_REQUIRE_TTY)
+              != nil
+          else {
+            throw KeychainError.unavailable
+          }
+          return String(cString: buffer)
+        #else
+          // Only `pl auth set` reads a passphrase, and it stops earlier where there is no Keychain.
           throw KeychainError.unavailable
-        }
-        return String(cString: buffer)
+        #endif
       },
       readKeyLine: {
         var data = Data()
@@ -146,10 +172,15 @@ public struct CLIEnvironment: Sendable {
         }
         return data
       }, currentDirectory: FileManager.default.currentDirectoryPath, requestClock: .continuous)
+    environment.keychainAvailable = KeychainStore.isAvailable
     environment.terminationSource = .termination
     environment.terminalColumns = {
       var size = winsize()
-      return ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 ? Int(size.ws_col) : nil
+      #if canImport(Darwin)
+        return ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 ? Int(size.ws_col) : nil
+      #else
+        return ioctl(STDOUT_FILENO, UInt(TIOCGWINSZ), &size) == 0 ? Int(size.ws_col) : nil
+      #endif
     }
     return environment
   }

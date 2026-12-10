@@ -87,4 +87,111 @@ struct SettingsTests {
     #expect(settings.modelFormValidation(savingKey: true) == .insecureKey)
     #expect(!settings.effectiveRequiresKey)
   }
+
+  /// Settings stored before #545 carry neither compatible key.
+  private static let storedBefore545 = """
+    {"providerPresetID":"compatible","modelOverride":"gemma4:12b",\
+    "baseURLOverride":"http://localhost:11434/v1","targetLanguage":"en","nativeLanguage":"zh-Hans",\
+    "tone":"casual","autoExpandItems":[],"excludedAppBundleIDs":[],"screenContextEnabled":false
+    """
+
+  @Test func olderSettingsReadCompatibleControlsAsDefaults() throws {
+    let settings = try JSONDecoder().decode(
+      ParlanceSettings.self, from: Data((Self.storedBefore545 + "}").utf8))
+    #expect(settings.compatibleThinkingOff == false)
+    #expect(settings.compatibleFirstTextTimeout == nil)
+    #expect(settings.requestOverride == nil)
+    #expect(settings.effectiveFirstTextTimeout == HTTPProvider.Limits.firstToken)
+  }
+
+  @Test func compatibleControlsRoundTrip() throws {
+    var settings = ParlanceSettings()
+    settings.providerPresetID = "compatible"
+    settings.compatibleThinkingOff = true
+    settings.compatibleFirstTextTimeout = 110
+    let decoded = try JSONDecoder().decode(
+      ParlanceSettings.self, from: JSONEncoder().encode(settings))
+    #expect(decoded == settings)
+    #expect(decoded.compatibleThinkingOff)
+    #expect(decoded.compatibleFirstTextTimeout == 110)
+  }
+
+  @Test(arguments: ["0", "111", "\"60\"", "1.5", "-30", "null"])
+  func invalidStoredFirstTextTimeoutReadsAsNil(_ raw: String) throws {
+    let json =
+      Self.storedBefore545 + #","compatibleThinkingOff":true,"compatibleFirstTextTimeout":"#
+      + raw + "}"
+    let settings = try JSONDecoder().decode(ParlanceSettings.self, from: Data(json.utf8))
+    #expect(settings.compatibleFirstTextTimeout == nil)
+    #expect(settings.effectiveFirstTextTimeout == HTTPProvider.Limits.firstToken)
+    #expect(settings.compatibleThinkingOff)
+    #expect(settings.providerPresetID == "compatible")
+    #expect(settings.modelOverride == "gemma4:12b")
+    #expect(settings.baseURLOverride == "http://localhost:11434/v1")
+  }
+
+  @Test(arguments: [1, 30, 60, 110])
+  func storedFirstTextTimeoutInRangeIsKept(_ seconds: Int) throws {
+    let json = Self.storedBefore545 + #","compatibleFirstTextTimeout":\#(seconds)}"#
+    let settings = try JSONDecoder().decode(ParlanceSettings.self, from: Data(json.utf8))
+    #expect(settings.compatibleFirstTextTimeout == seconds)
+    #expect(settings.effectiveFirstTextTimeout == .seconds(seconds))
+  }
+
+  @Test func requestOverrideOnlyForCompatibleWithThinkingOff() throws {
+    var settings = ParlanceSettings()
+    settings.providerPresetID = "compatible"
+    #expect(settings.requestOverride == nil)
+    settings.compatibleThinkingOff = true
+    let override = try #require(settings.requestOverride)
+    #expect(override == ModelOverride(extraBody: ["reasoning_effort": .string("none")]))
+    #expect(throws: Never.self) { try override.validate() }
+    for preset in ProviderPreset.all where preset != .compatible {
+      settings.providerPresetID = preset.id
+      #expect(settings.requestOverride == nil)
+    }
+  }
+
+  @Test func namedPresetsKeepTheCoreFirstTextLimit() {
+    var settings = ParlanceSettings()
+    settings.compatibleFirstTextTimeout = 60
+    for preset in ProviderPreset.all where preset != .compatible {
+      settings.providerPresetID = preset.id
+      #expect(settings.effectiveFirstTextTimeout == HTTPProvider.Limits.firstToken)
+    }
+    settings.providerPresetID = "compatible"
+    #expect(settings.effectiveFirstTextTimeout == .seconds(60))
+    settings.compatibleFirstTextTimeout = nil
+    #expect(settings.effectiveFirstTextTimeout == HTTPProvider.Limits.firstToken)
+  }
+
+  /// A value set in code outside the shared range falls back like a damaged stored one.
+  @Test(arguments: [0, -30, 111, 600])
+  func outOfRangeWaitUsesTheCoreDefault(_ seconds: Int) {
+    var settings = ParlanceSettings()
+    settings.providerPresetID = "compatible"
+    settings.compatibleFirstTextTimeout = seconds
+    #expect(settings.effectiveFirstTextTimeout == HTTPProvider.Limits.firstToken)
+  }
+
+  @Test(arguments: ["\"yes\"", "1", "0", "null", "[]"])
+  func wrongTypedThinkingOffReadsAsOff(_ raw: String) throws {
+    let json =
+      Self.storedBefore545 + #","compatibleFirstTextTimeout":60,"compatibleThinkingOff":"#
+      + raw + "}"
+    let settings = try JSONDecoder().decode(ParlanceSettings.self, from: Data(json.utf8))
+    #expect(!settings.compatibleThinkingOff)
+    #expect(settings.requestOverride == nil)
+    #expect(settings.compatibleFirstTextTimeout == 60)
+    #expect(settings.providerPresetID == "compatible")
+    #expect(settings.modelOverride == "gemma4:12b")
+    #expect(settings.baseURLOverride == "http://localhost:11434/v1")
+  }
+
+  /// The whole-request limit keeps running, so the longest first-text wait must leave room for text.
+  @Test func firstTextTimeoutRangeEndsBeforeTheTotalLimit() {
+    #expect(
+      Duration.seconds(HTTPProvider.Limits.firstTextTimeoutRange.upperBound)
+        < HTTPProvider.Limits.total)
+  }
 }

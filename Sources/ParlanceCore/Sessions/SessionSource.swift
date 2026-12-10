@@ -1,31 +1,69 @@
 import Foundation
 
-struct SessionRef: Equatable, Sendable {
-  let id: String
-  let started: Date?
-  let modified: Date
-  let path: String
-  let version: String
+public struct SessionRef: Equatable, Sendable {
+  public let id: String
+  public let started: Date?
+  public let modified: Date
+  public let path: String
+  public let version: String
+  /// Local display metadata; never included in a transcript.
+  public let cwd: String?
+
+  public init(
+    id: String, started: Date?, modified: Date, path: String, version: String, cwd: String? = nil
+  ) {
+    self.id = id
+    self.started = started
+    self.modified = modified
+    self.path = path
+    self.version = version
+    self.cwd = cwd
+  }
 }
 
-struct SessionTurn: Equatable, Sendable {
-  let index: Int
-  var prompt: String?
-  var reply: String?
-  var complete: Bool
-  var completedAt: Date? = nil
-  var identity: String? = nil
+/// Discovery distinguishes deliberate exclusions from files whose metadata cannot be read.
+enum SessionMetadata {
+  case session(SessionRef)
+  case skipped
+  case unrecognized
+
+  var ref: SessionRef? {
+    guard case .session(let ref) = self else { return nil }
+    return ref
+  }
+}
+
+public struct SessionTurn: Equatable, Sendable {
+  public let index: Int
+  public var prompt: String?
+  public var reply: String?
+  public var complete: Bool
+  public var completedAt: Date? = nil
+  public var identity: String? = nil
   /// The agent stopped this turn without a reply to explain (aborted, failed, cut off).
-  var ended = false
+  public var ended = false
+
+  public init(
+    index: Int, prompt: String?, reply: String?, complete: Bool,
+    completedAt: Date? = nil, identity: String? = nil, ended: Bool = false
+  ) {
+    self.index = index
+    self.prompt = prompt
+    self.reply = reply
+    self.complete = complete
+    self.completedAt = completedAt
+    self.identity = identity
+    self.ended = ended
+  }
 
   // Content equality predates watch; completion identity is compared explicitly by the watcher.
-  static func == (lhs: Self, rhs: Self) -> Bool {
+  public static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.index == rhs.index && lhs.prompt == rhs.prompt && lhs.reply == rhs.reply
       && lhs.complete == rhs.complete
   }
 }
 
-protocol SessionParsing: Sendable {
+public protocol SessionParsing: Sendable {
   var turns: [SessionTurn] { get }
   /// The agent is still working on the last question: it has no reply yet and has not stopped.
   var turnInProgress: Bool { get }
@@ -36,13 +74,13 @@ protocol SessionParsing: Sendable {
 }
 
 extension SessionParsing {
-  var settledIdentities: Set<String> { [] }
-  var turnInProgress: Bool {
+  public var settledIdentities: Set<String> { [] }
+  public var turnInProgress: Bool {
     turns.last.map { !$0.complete && !$0.ended && $0.prompt != nil } ?? false
   }
 }
 
-protocol SessionSource: Sendable {
+public protocol SessionSource: Sendable {
   func makeParser() -> any SessionParsing
   func sessions(cwd: String) throws -> [SessionRef]
   func turns(in session: SessionRef) throws -> [SessionTurn]
@@ -50,8 +88,8 @@ protocol SessionSource: Sendable {
 
 /// Synchronous line delivery lets readers stop as soon as metadata identifies another directory.
 /// Only one line and one read chunk are buffered; ignored JSON objects are released per line.
-enum SessionLines {
-  static func read(_ path: String, visit: (Data) -> Bool) throws {
+public enum SessionLines {
+  public static func read(_ path: String, visit: (Data) -> Bool) throws {
     let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
     defer { try? file.close() }
     var pending = Data()

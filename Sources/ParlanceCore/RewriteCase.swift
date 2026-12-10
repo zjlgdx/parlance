@@ -1,5 +1,8 @@
 import Foundation
-import NaturalLanguage
+
+#if canImport(NaturalLanguage)
+  import NaturalLanguage
+#endif
 
 public enum RewriteCase: Sendable, Equatable {
   case translate, polish
@@ -28,7 +31,7 @@ public enum RewriteCase: Sendable, Equatable {
       let pattern =
         "[" + LanguageScripts.letters(evidence) + "--" + LanguageScripts.letters(targetScripts)
         + "]{2}"
-      return protection.text.range(of: pattern, options: .regularExpression) != nil
+      return TextRegex.firstRange(of: pattern, in: protection.text) != nil
         ? .translate : .polish
     }
     // Latin letters appear in every language as product names and acronyms, and the recognizer
@@ -45,18 +48,14 @@ public enum RewriteCase: Sendable, Equatable {
       let targetLanguage = recognizerLanguage(target),
       let nativeLanguage = recognizerLanguage(native), targetLanguage != nativeLanguage
     else { return .polish }
-    let recognizer = NLLanguageRecognizer()
     // An unsupported target constraint can collapse the pair to native with probability 1.
     // Probe target support before interpreting the two-language confidence.
-    recognizer.languageConstraints = [targetLanguage]
-    recognizer.processString(prose)
-    guard recognizer.languageHypotheses(withMaximum: 1)[targetLanguage] != nil else {
+    guard hypotheses(prose, constraints: [targetLanguage], maximum: 1)[targetLanguage] != nil else {
       return .polish
     }
-    recognizer.reset()
-    recognizer.languageConstraints = [targetLanguage, nativeLanguage]
-    recognizer.processString(prose)
-    return (recognizer.languageHypotheses(withMaximum: 2)[nativeLanguage] ?? 0) >= 0.9
+    return
+      (hypotheses(prose, constraints: [targetLanguage, nativeLanguage], maximum: 2)[
+        nativeLanguage] ?? 0) >= 0.9
       ? .translate : .polish
   }
 
@@ -66,22 +65,40 @@ public enum RewriteCase: Sendable, Equatable {
     guard let expected = recognizerLanguage(Locale.Language(identifier: language)) else {
       return false
     }
-    let recognizer = NLLanguageRecognizer()
-    recognizer.processString(text)
-    return (recognizer.languageHypotheses(withMaximum: 1)[expected] ?? 0) >= 0.9
+    return (hypotheses(text, constraints: [], maximum: 1)[expected] ?? 0) >= 0.9
   }
 
-  private static func recognizerLanguage(_ language: Locale.Language) -> NLLanguage? {
-    guard let code = language.languageCode?.identifier else { return nil }
-    if code == "zh" {
-      switch language.script?.identifier {
-      case "Hans": return .simplifiedChinese
-      case "Hant": return .traditionalChinese
-      default: return nil
+  #if canImport(NaturalLanguage)
+    private static func recognizerLanguage(_ language: Locale.Language) -> NLLanguage? {
+      guard let code = language.languageCode?.identifier else { return nil }
+      if code == "zh" {
+        switch language.script?.identifier {
+        case "Hans": return .simplifiedChinese
+        case "Hant": return .traditionalChinese
+        default: return nil
+        }
       }
+      return NLLanguage(rawValue: code)
     }
-    return NLLanguage(rawValue: code)
-  }
+
+    /// The recognizer's hypotheses for `text`; an empty `constraints` leaves languages open.
+    private static func hypotheses(_ text: String, constraints: [NLLanguage], maximum: Int)
+      -> [NLLanguage: Double]
+    {
+      let recognizer = NLLanguageRecognizer()
+      if !constraints.isEmpty { recognizer.languageConstraints = constraints }
+      recognizer.processString(text)
+      return recognizer.languageHypotheses(withMaximum: maximum)
+    }
+  #else
+    /// Without NaturalLanguage (Linux) the recognizer knows no language, so every recognizer
+    /// branch takes its existing fallback: case B, not recognized, cannot distinguish (CLI design §4).
+    private static func recognizerLanguage(_ language: Locale.Language) -> String? { nil }
+
+    private static func hypotheses(_ text: String, constraints: [String], maximum: Int)
+      -> [String: Double]
+    { [:] }
+  #endif
 
   private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
     switch scalar.properties.generalCategory {
@@ -118,10 +135,7 @@ public enum RewriteCase: Sendable, Equatable {
     else { return false }
     return [targetLanguage, nativeLanguage].allSatisfy { language in
       // A constraint the recognizer does not support yields no hypothesis, whatever the text.
-      let recognizer = NLLanguageRecognizer()
-      recognizer.languageConstraints = [language]
-      recognizer.processString("a")
-      return recognizer.languageHypotheses(withMaximum: 1)[language] != nil
+      hypotheses("a", constraints: [language], maximum: 1)[language] != nil
     }
   }
 }

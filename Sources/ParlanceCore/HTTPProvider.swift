@@ -1,5 +1,11 @@
 import Foundation
-import os
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+#if canImport(os)
+  import os
+#endif
 
 public struct HTTPProvider: LLMProvider {
   public enum Limits: Sendable {
@@ -7,9 +13,16 @@ public struct HTTPProvider: LLMProvider {
     // Sized for adaptive thinking (#89): thinking time counts toward this limit, so it leaves room
     // well beyond the first-text times measured in docs/notes/2026-10-11-prompt-eval-baseline.md.
     public static let firstToken: Duration = .seconds(30)
+    /// Seconds a client may set as its first-text limit; the top stays under `total` so text can
+    /// still arrive after a long wait.
+    public static let firstTextTimeoutRange = 1...110
     public static let idle: Duration = .seconds(15)
     public static let total: Duration = .seconds(120)
     public static let usageDrain: Duration = .seconds(2)
+    /// URLSession's own inactivity limit (60 s by default) would fail a silent first-text wait as
+    /// `transport` before a longer first-text limit fires; it is set past `total` so only the
+    /// timers above classify a timeout.
+    public static let transportInactivity: Duration = total + .seconds(10)
     public static let maxRetryAfter: Duration = .seconds(5)
   }
   private let provider: ResolvedProvider
@@ -21,6 +34,9 @@ public struct HTTPProvider: LLMProvider {
   /// during an active request ends that stream with `transport`, but Foundation raises an uncatchable
   /// exception when a task is created on an invalidated session, so invalidating it during the retry
   /// wait is a caller error. Cancel the streams first, then invalidate.
+  ///
+  /// With FoundationNetworking (Linux) `session` only supplies the configuration: each stream runs on
+  /// a session of its own, so invalidating `session` does not affect streams in progress.
   public init(
     provider: ResolvedProvider, session: URLSession, clock: any Clock<Duration> = ContinuousClock(),
     jitter: @escaping @Sendable (ClosedRange<Int>) -> Int = { Int.random(in: $0) }
@@ -43,7 +59,7 @@ public struct HTTPProvider: LLMProvider {
 }
 
 // Delegate callbacks and timer tasks share only lock-protected state.
-private final class ChatOperation: NSObject, URLSessionDataDelegate {
+private final class ChatOperation: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   enum Outcome {
     case failure(LLMError)
     case success
@@ -65,6 +81,11 @@ private final class ChatOperation: NSObject, URLSessionDataDelegate {
     var pending: Outcome?
     var committed = false
     var attempts = 0
+    #if canImport(FoundationNetworking)
+      /// Retries reuse it; `commit` invalidates it, which releases its strong reference to the
+      /// operation.
+      var ownedSession: URLSession?
+    #endif
   }
   private let state: OSAllocatedUnfairLock<State>
   private let provider: ResolvedProvider
@@ -100,6 +121,8 @@ private final class ChatOperation: NSObject, URLSessionDataDelegate {
       let path = provider.preset.wire == .anthropicMessages ? "messages" : "chat/completions"
       var urlRequest = URLRequest(url: provider.baseURL.appendingPathComponent(path))
       urlRequest.httpMethod = "POST"
+      urlRequest.timeoutInterval = TimeInterval(
+        HTTPProvider.Limits.transportInactivity.components.seconds)
       urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
       urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
       switch provider.preset.wire {
@@ -137,8 +160,19 @@ private final class ChatOperation: NSObject, URLSessionDataDelegate {
       state.reason = nil
       state.usage = nil
       state.promptTokens = 0
-      let task = session.dataTask(with: request)
-      task.delegate = self
+      #if canImport(FoundationNetworking)
+        // swift-corelibs-foundation never calls a per-task delegate, but session delegates get
+        // the same callbacks as on Darwin, so the operation owns a session built from the injected
+        // one's configuration (protocol classes and timeouts included).
+        let owned =
+          state.ownedSession
+          ?? URLSession(configuration: session.configuration, delegate: self, delegateQueue: nil)
+        state.ownedSession = owned
+        let task = owned.dataTask(with: request)
+      #else
+        let task = session.dataTask(with: request)
+        task.delegate = self
+      #endif
       state.task = task
       arm(.first, after: provider.firstTextTimeout, state: &state)
       task.resume()
@@ -214,6 +248,16 @@ private final class ChatOperation: NSObject, URLSessionDataDelegate {
       }
     }
     if let (continuation, error) = result { continuation.finish(throwing: error) }
+    #if canImport(FoundationNetworking)
+      // After `committed` no task is created; invalidate outside the lock, as with finishing.
+      if result != nil {
+        let owned = state.withLock { state -> URLSession? in
+          defer { state.ownedSession = nil }
+          return state.ownedSession
+        }
+        owned?.finishTasksAndInvalidate()
+      }
+    #endif
   }
   func urlSession(
     _ session: URLSession, task: URLSessionTask,

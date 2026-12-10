@@ -25,6 +25,11 @@ public struct ParlanceSettings: Sendable, Equatable, Codable {
   public var screenContextEnabled = false
   /// Asks for the 纠错 (fixes) section when the input is already in the target language.
   public var includeFixes = true
+  /// compatible only: send reasoning_effort "none" (Ollama /v1 turns thinking off; GPT-OSS uses "low").
+  public var compatibleThinkingOff = false
+  /// compatible only: seconds until first text, within `HTTPProvider.Limits.firstTextTimeoutRange`;
+  /// nil uses the core default.
+  public var compatibleFirstTextTimeout: Int?
 
   public init() {}
 
@@ -32,6 +37,7 @@ public struct ParlanceSettings: Sendable, Equatable, Codable {
     case providerPresetID, modelOverride, baseURLOverride, targetLanguage, nativeLanguage, tone
     case rewriteMode, formality, glossaryEnabled, autoTranslate
     case autoExpandItems, excludedAppBundleIDs, screenContextEnabled, includeFixes, contextEnabled
+    case compatibleThinkingOff, compatibleFirstTextTimeout
   }
 
   /// New default-on switches remain enabled when older stored settings omit them.
@@ -54,6 +60,11 @@ public struct ParlanceSettings: Sendable, Equatable, Codable {
     glossaryEnabled = try values.decodeIfPresent(Bool.self, forKey: .glossaryEnabled) ?? true
     contextEnabled = try values.decodeIfPresent(Bool.self, forKey: .contextEnabled) ?? true
     includeFixes = try values.decodeIfPresent(Bool.self, forKey: .includeFixes) ?? true
+    // Damaged compatible values read as their defaults instead of failing the whole settings value.
+    compatibleThinkingOff =
+      (try? values.decodeIfPresent(Bool.self, forKey: .compatibleThinkingOff)) ?? false
+    let firstText = try? values.decodeIfPresent(Int.self, forKey: .compatibleFirstTextTimeout)
+    compatibleFirstTextTimeout = firstText.flatMap(Self.inRangeFirstTextTimeout)
   }
 
   /// Window OCR (and its prewarm) runs only while context is on and the screen-context switch is on.
@@ -64,6 +75,17 @@ public struct ParlanceSettings: Sendable, Equatable, Codable {
   public var effectiveBaseURL: URL? {
     if let override = Self.nonempty(baseURLOverride) { return URL(string: override) }
     return preset.baseURL
+  }
+  /// Named presets keep their evaluated request; leftover compatible values never reach them.
+  public var requestOverride: ModelOverride? {
+    guard preset.id == ProviderPreset.compatible.id, compatibleThinkingOff else { return nil }
+    return ModelOverride(extraBody: ["reasoning_effort": .string("none")])
+  }
+  public var effectiveFirstTextTimeout: Duration {
+    guard preset.id == ProviderPreset.compatible.id,
+      let seconds = compatibleFirstTextTimeout.flatMap(Self.inRangeFirstTextTimeout)
+    else { return HTTPProvider.Limits.firstToken }
+    return .seconds(seconds)
   }
   public var keySources: KeySources {
     KeySources(preset: preset, baseURL: effectiveBaseURL, usesKeychain: true)
@@ -86,6 +108,10 @@ public struct ParlanceSettings: Sendable, Equatable, Codable {
     }
     if savingKey && !BaseURLPolicy.allowsKey(url) { return .insecureKey }
     return nil
+  }
+
+  private static func inRangeFirstTextTimeout(_ seconds: Int) -> Int? {
+    HTTPProvider.Limits.firstTextTimeoutRange.contains(seconds) ? seconds : nil
   }
 
   private static func nonempty(_ value: String?) -> String? {

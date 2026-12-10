@@ -3,6 +3,10 @@ import Testing
 
 @testable import ParlanceCore
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 struct LiveEvalTests {
   static func enabled(_ environment: [String: String]) -> Bool {
     environment["CI"] == nil && environment["PARLANCE_LIVE_EVAL"] == "1"

@@ -1,5 +1,22 @@
 import ParlanceCore
 
+/// The visible prefix is shared by terminal previews and exported digest results. Once an ask
+/// decodes to empty, later asks and the following terms group stay hidden in every output.
+struct DigestDisplay {
+  let gist: String
+  let asks: [String]
+  let terms: [ExplainSections.Term]
+
+  init(_ decoded: ExplainDigestSections) {
+    gist = decoded.gist
+    asks = Array(decoded.asks.prefix { !$0.isEmpty })
+    terms =
+      asks.count == decoded.asks.count
+      ? Array(decoded.terms.prefix { !$0.word.isEmpty && !$0.meaning.isEmpty && !$0.here.isEmpty })
+      : []
+  }
+}
+
 extension ExplainOutput {
   static func separator(_ header: String, columns: Int) -> String {
     header + " " + String(repeating: "─", count: max(2, columns - TerminalWrap.width(header) - 1))
@@ -12,7 +29,8 @@ extension ExplainOutput {
   /// Writes what has closed since the last call: the gist, then each ask and each term as its tag
   /// ends, so the reader sees the first line while the rest is still arriving.
   mutating func renderDigest(_ snapshot: SectionsSnapshot, header: String) {
-    let sections = ExplainDigestSections(snapshot: snapshot, input: input)
+    guard environment.stdoutIsTTY && !json && events == nil else { return }
+    let sections = DigestDisplay(ExplainDigestSections(snapshot: snapshot, input: input))
     let columns = environment.watchColumns
     func section(_ name: String) -> SectionNode? {
       snapshot.sections.first { $0.name == name }
@@ -29,8 +47,8 @@ extension ExplainOutput {
         writeDigest(styled(gist, 1), group: 0, header: header, columns: columns)
       }
     }
-    // An item the reply left empty makes the digest malformed; nothing from it on is written.
-    let asks = sections.asks.prefix(closed("asks")).prefix { !$0.isEmpty }
+    // Stop at the visible prefix, including fields that become empty during decoding.
+    let asks = sections.asks.prefix(closed("asks"))
     for ask in asks.dropFirst(digestWritten[1]) {
       digestWritten[1] += 1
       if digestTermsOnly { continue }
@@ -38,9 +56,7 @@ extension ExplainOutput {
       writeDigest(styled("→", 33) + line.dropFirst(), group: 1, header: header, columns: columns)
     }
     guard section("asks")?.isClosed == true, asks.count == min(3, closed("asks")) else { return }
-    let terms = sections.terms.prefix(closed("terms")).prefix {
-      !$0.word.isEmpty && !$0.meaning.isEmpty && !$0.here.isEmpty
-    }
+    let terms = sections.terms.prefix(closed("terms"))
     for term in terms.dropFirst(digestWritten[2]) {
       digestWritten[2] += 1
       let word = TerminalText.display(term.word)
@@ -72,6 +88,7 @@ extension ExplainOutput {
 
   /// A complete digest with nothing in it still leaves one line, so the reader knows it was read.
   mutating func finishDigest(_ snapshot: SectionsSnapshot, header: String) {
+    guard environment.stdoutIsTTY && !json && events == nil else { return }
     renderDigest(snapshot, header: header)
     if digestGroup == nil {
       environment.stdout(styled(header + " · nothing to explain ──", 2) + "\n")

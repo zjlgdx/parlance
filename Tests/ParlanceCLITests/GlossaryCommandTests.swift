@@ -1,9 +1,12 @@
 import Foundation
 import Testing
-import os
 
 @testable import ParlanceCLI
 @testable import ParlanceCore
+
+#if canImport(os)
+  import os
+#endif
 
 private final class GlossaryCLI: Sendable {
   struct Output {
