@@ -1,7 +1,10 @@
 import Foundation
-import os
 
 @testable import ParlanceCore
+
+#if canImport(os)
+  import os
+#endif
 
 /// Stable test-only representation; no request, headers, credentials or arbitrary error descriptions.
 struct RecordedDuration: Codable, Sendable, Equatable {
@@ -157,7 +160,7 @@ final class RecordingProvider: LLMProvider {
       return $0.attempts.count - 1
     }
     let (stream, continuation) = AsyncThrowingStream<LLMEvent, any Error>.makeStream()
-    let task = Task {
+    startProducer(continuation, cancellation: cancellation) { [self] in
       do {
         for try await event in base.stream(request, cancellation: cancellation) {
           state.withLock {
@@ -173,12 +176,6 @@ final class RecordingProvider: LLMProvider {
         let failure = error as? LLMError ?? (Task.isCancelled ? .aborted : .transport)
         state.withLock { $0.attempts[index].events.append(.failure(RecordedError(failure))) }
         continuation.finish(throwing: failure)
-      }
-    }
-    continuation.onTermination = { reason in
-      if case .cancelled = reason {
-        cancellation.cancel()
-        task.cancel()
       }
     }
     return stream

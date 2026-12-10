@@ -3,6 +3,10 @@ import Testing
 
 @testable import ParlanceCore
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 /// #26 performance baseline: one fixed rewrite and one fixed explain input, each run
 /// `PARLANCE_PERF_RUNS` times (default 20) per keyed preset, sequentially. First token is measured
 /// at the runner boundary: from `stream` to the first `.text` event, including any automatic retry

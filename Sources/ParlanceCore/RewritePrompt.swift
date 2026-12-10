@@ -10,11 +10,14 @@ public struct RewriteSettings: Sendable, Equatable {
   public var includeFixes: Bool
   /// Read only in the casual tone, for a target language `LanguageCatalog.marksFormality` names.
   public var formality: Formality
+  /// Set from the model's `ModelProfile.fixesNote`: append `RewritePrompt.fixesNote` to a case B
+  /// draft while fixes are on.
+  public var fixesNote: Bool
 
   public init(
     targetLanguage: String = "en", nativeLanguage: String = "zh-Hans", tone: Tone = .agent,
     includeFixes: Bool = true, mode: Mode = .polish, glossaryEnabled: Bool = true,
-    formality: Formality = .formal
+    formality: Formality = .formal, fixesNote: Bool = false
   ) {
     self.targetLanguage = targetLanguage
     self.nativeLanguage = nativeLanguage
@@ -23,10 +26,23 @@ public struct RewriteSettings: Sendable, Equatable {
     self.mode = mode
     self.glossaryEnabled = glossaryEnabled
     self.formality = formality
+    self.fixesNote = fixesNote
   }
 }
 
 public enum RewritePrompt {
+  /// #528: follows the draft in the user message (after any glossary paragraph) for a model whose
+  /// profile sets `fixesNote`, when the core classifies the input as case B and fixes are on.
+  /// deepseek-flash without thinking ended about four in ten case B replies after alts whatever the
+  /// system prompt said, wherever it put the fixes section (#273, #528); this note after the draft
+  /// brought the section back without adding latency. It leaves the case to the model, so a draft
+  /// the core misreads as case B is still translated. Other default models already wrote the
+  /// section, and the note made gpt-6-luna leave it out more often, so they never get it;
+  /// docs/notes/2026-12-08-deepseek-fixes-default.md has the runs.
+  public static let fixesNote =
+    "\n\n(Not part of the draft: when the draft is already in the target language (case B), "
+    + "end the answer with the fixes section after alts.)"
+
   public static func system(
     settings: RewriteSettings, protection: ProtectedInput? = nil, strict: Bool = false
   ) -> String {

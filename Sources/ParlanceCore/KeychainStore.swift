@@ -1,5 +1,8 @@
 import Foundation
-import Security
+
+#if canImport(Security)
+  import Security
+#endif
 
 /// Account names shared by the CLI and App (CLI and core design §7).
 public enum KeychainAccount {
@@ -53,19 +56,22 @@ public enum KeychainError: Error, Sendable, Equatable {
   /// The store refused to read because the caller said interaction is not allowed; Security was not
   /// called.
   case interactionNotAllowed
-  case other(OSStatus)
+  /// A Security status code (`OSStatus`, which is `Int32`).
+  case other(Int32)
 
-  /// A success status is a programming error, not a Keychain failure.
-  public init(status: OSStatus) {
-    precondition(status != errSecSuccess, "A successful Keychain operation is not an error")
-    switch status {
-    case errSecItemNotFound: self = .notFound
-    case errSecAuthFailed, errSecUserCanceled: self = .denied
-    case errSecInteractionNotAllowed: self = .locked
-    case errSecNotAvailable, errSecNoSuchKeychain: self = .unavailable
-    default: self = .other(status)
+  #if canImport(Security)
+    /// A success status is a programming error, not a Keychain failure.
+    public init(status: OSStatus) {
+      precondition(status != errSecSuccess, "A successful Keychain operation is not an error")
+      switch status {
+      case errSecItemNotFound: self = .notFound
+      case errSecAuthFailed, errSecUserCanceled: self = .denied
+      case errSecInteractionNotAllowed: self = .locked
+      case errSecNotAvailable, errSecNoSuchKeychain: self = .unavailable
+      default: self = .other(status)
+      }
     }
-  }
+  #endif
 }
 
 public protocol KeychainStoring: Sendable {
@@ -79,8 +85,15 @@ public protocol KeychainStoring: Sendable {
   func delete(account: String) throws
 }
 
+/// The system Keychain on Apple platforms. Elsewhere (Linux) there is no Keychain: every operation
+/// throws `.unavailable` and `isAvailable` is false, so callers branch before prompting for a secret.
 public struct KeychainStore: KeychainStoring {
   public static let defaultService = "Parlance"
+  #if canImport(Security)
+    public static let isAvailable = true
+  #else
+    public static let isAvailable = false
+  #endif
   public var service: String
   /// False refuses reads before calling Security; `exists`, `write` and `delete` are not gated.
   /// Updating or deleting an item another program created can also need the authorisation prompt,
@@ -99,62 +112,70 @@ public struct KeychainStore: KeychainStoring {
     stderrIsTerminal && environment["SSH_CONNECTION"] == nil && environment["SSH_TTY"] == nil
   }
 
-  public func read(account: String) throws -> String {
-    guard allowsInteraction else { throw KeychainError.interactionNotAllowed }
-    var query = baseQuery(account: account)
-    query[kSecReturnData as String] = true
-    query[kSecMatchLimit as String] = kSecMatchLimitOne
-    var result: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &result)
-    guard status == errSecSuccess else { throw KeychainError(status: status) }
-    // Invalid result types and non-UTF-8 data share Security's decoding failure code.
-    guard let data = result as? Data, let secret = String(data: data, encoding: .utf8) else {
-      throw KeychainError.other(errSecDecode)
+  #if canImport(Security)
+    public func read(account: String) throws -> String {
+      guard allowsInteraction else { throw KeychainError.interactionNotAllowed }
+      var query = baseQuery(account: account)
+      query[kSecReturnData as String] = true
+      query[kSecMatchLimit as String] = kSecMatchLimitOne
+      var result: CFTypeRef?
+      let status = SecItemCopyMatching(query as CFDictionary, &result)
+      guard status == errSecSuccess else { throw KeychainError(status: status) }
+      // Invalid result types and non-UTF-8 data share Security's decoding failure code.
+      guard let data = result as? Data, let secret = String(data: data, encoding: .utf8) else {
+        throw KeychainError.other(errSecDecode)
+      }
+      return secret
     }
-    return secret
-  }
 
-  /// Attribute-only query. The design assumes it does not trigger the authorisation prompt even for an
-  /// item another program created; docs/notes/2026-10-10-keychain-store-validation.md records the
-  /// measurement.
-  public func exists(account: String) throws -> Bool {
-    var query = baseQuery(account: account)
-    query[kSecReturnAttributes as String] = true
-    query[kSecMatchLimit as String] = kSecMatchLimitOne
-    var result: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &result)
-    if status == errSecItemNotFound { return false }
-    guard status == errSecSuccess else { throw KeychainError(status: status) }
-    return true
-  }
-
-  public func write(account: String, secret: String) throws {
-    guard !secret.isEmpty else { throw KeychainError.other(errSecParam) }
-    let data = Data(secret.utf8)
-    let query = baseQuery(account: account)
-    var attributes = query
-    attributes[kSecValueData as String] = data
-    var status = SecItemAdd(attributes as CFDictionary, nil)
-    if status == errSecDuplicateItem {
-      status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+    /// Attribute-only query. The design assumes it does not trigger the authorisation prompt even for an
+    /// item another program created; docs/notes/2026-10-10-keychain-store-validation.md records the
+    /// measurement.
+    public func exists(account: String) throws -> Bool {
+      var query = baseQuery(account: account)
+      query[kSecReturnAttributes as String] = true
+      query[kSecMatchLimit as String] = kSecMatchLimitOne
+      var result: CFTypeRef?
+      let status = SecItemCopyMatching(query as CFDictionary, &result)
+      if status == errSecItemNotFound { return false }
+      guard status == errSecSuccess else { throw KeychainError(status: status) }
+      return true
     }
-    guard status == errSecSuccess else { throw KeychainError(status: status) }
-  }
 
-  public func delete(account: String) throws {
-    let status = SecItemDelete(baseQuery(account: account) as CFDictionary)
-    guard status == errSecSuccess else { throw KeychainError(status: status) }
-  }
+    public func write(account: String, secret: String) throws {
+      guard !secret.isEmpty else { throw KeychainError.other(errSecParam) }
+      let data = Data(secret.utf8)
+      let query = baseQuery(account: account)
+      var attributes = query
+      attributes[kSecValueData as String] = data
+      var status = SecItemAdd(attributes as CFDictionary, nil)
+      if status == errSecDuplicateItem {
+        status = SecItemUpdate(
+          query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+      }
+      guard status == errSecSuccess else { throw KeychainError(status: status) }
+    }
 
-  private func baseQuery(account: String) -> [String: Any] {
-    [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: account,
-      // Use the traditional keychain so sharing does not require a data-protection access group.
-      // Omit synchronizable (which can select data protection) and authentication UI flags
-      // (which do not suppress prompts for traditional keychain items on macOS).
-      kSecUseDataProtectionKeychain as String: false,
-    ]
-  }
+    public func delete(account: String) throws {
+      let status = SecItemDelete(baseQuery(account: account) as CFDictionary)
+      guard status == errSecSuccess else { throw KeychainError(status: status) }
+    }
+
+    private func baseQuery(account: String) -> [String: Any] {
+      [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: service,
+        kSecAttrAccount as String: account,
+        // Use the traditional keychain so sharing does not require a data-protection access group.
+        // Omit synchronizable (which can select data protection) and authentication UI flags
+        // (which do not suppress prompts for traditional keychain items on macOS).
+        kSecUseDataProtectionKeychain as String: false,
+      ]
+    }
+  #else
+    public func read(account: String) throws -> String { throw KeychainError.unavailable }
+    public func exists(account: String) throws -> Bool { throw KeychainError.unavailable }
+    public func write(account: String, secret: String) throws { throw KeychainError.unavailable }
+    public func delete(account: String) throws { throw KeychainError.unavailable }
+  #endif
 }

@@ -1,24 +1,17 @@
 class Parlance < Formula
   desc "Rewrite prompts and explain coding agents' output"
   homepage "https://github.com/zjlgdx/parlance"
-  # Template: after releasing, replace both values with release.yml's job summary.
-  url "https://github.com/zjlgdx/parlance/archive/refs/tags/vREPLACE_WITH_VERSION.tar.gz"
+  # Template: after releasing, replace both lines with the two in release.yml's job summary.
+  url "https://github.com/zjlgdx/parlance/releases/download/vREPLACE_WITH_VERSION/pl-REPLACE_WITH_VERSION-macos-universal.tar.gz"
   sha256 "REPLACE_WITH_SHA256_FROM_RELEASE_SUMMARY"
   license "GPL-3.0-or-later"
 
-  depends_on macos: :sequoia
+  depends_on macos: :sonoma
 
   deny_network_access!
 
-  def fetch
-    # Homebrew runs fetch with network access before the offline install phase.
-    # Resolve Package.resolved into this buildpath; SwiftPM's sandbox cannot nest here.
-    system "swift", "package", "resolve", "--disable-sandbox"
-  end
-
   def install
-    system "swift", "build", "--product", "pl", "--disable-sandbox", "--force-resolved-versions", *std_swift_args
-    bin.install ".build/release/pl"
+    bin.install "pl"
     generate_completions_from_executable(bin/"pl", "--generate-completion-script")
   end
 

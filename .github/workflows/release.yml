@@ -34,36 +34,81 @@ jobs:
         run: bash scripts/install-tools.sh
       - name: Gate (all components)
         run: bash scripts/gate --require-clean
-      - name: Build and verify release executable
+      - name: Build universal pl
+        run: |
+          for arch in arm64 x86_64; do
+            swift build -c release --product pl --force-resolved-versions --arch "$arch" --scratch-path ".build/$arch"
+          done
+          mkdir -p .build/universal
+          lipo -create .build/arm64/release/pl .build/x86_64/release/pl -output .build/universal/pl
+      - name: Verify universal pl
         env:
           RELEASE_TAG: ${{ github.ref_name }}
+        # Each check fails the job, so no release is created from a binary that misses one.
         run: |
-          swift build -c release --product pl
-          actual=$(.build/release/pl --version)
+          pl=.build/universal/pl
+          archs=$(lipo -archs "$pl")
+          printf 'archs: %s\n' "$archs"
+          test "$archs" = "x86_64 arm64"
+          for arch in x86_64 arm64; do
+            minos=$(vtool -arch "$arch" -show-build "$pl" | awk '$1 == "minos" {print $2}')
+            printf 'minos %s: %s\n' "$arch" "$minos"
+            test "$minos" = "14.0"
+          done
+          # Only libraries every macOS has: no Homebrew or toolchain paths.
+          # -arch all: otool otherwise lists only the slice matching the host. Libraries are the
+          # tab-indented lines; each slice adds a header line.
+          deps=$(otool -arch all -L "$pl" | awk '/^\t/ {print $1}' | sort -u)
+          printf 'libraries:\n%s\n' "$deps"
+          if printf '%s\n' "$deps" | grep -Ev '^(/usr/lib/|/System/Library/)'; then
+            echo "pl links a library outside /usr/lib and /System/Library" >&2
+            exit 1
+          fi
+          actual=$("$pl" --version)
           printf 'pl --version: %s\n' "$actual"
           test "$actual" = "${RELEASE_TAG#v}"
-      - name: Source archive for Homebrew
+      - name: Package pl
         env:
-          RELEASE_REPOSITORY: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          url="https://github.com/${RELEASE_REPOSITORY}/archive/refs/tags/${RELEASE_TAG}.tar.gz"
-          archive="$RUNNER_TEMP/parlance-source.tar.gz"
-          curl --fail --location --retry 3 "$url" --output "$archive"
-          sha256=$(shasum -a 256 "$archive" | cut -d ' ' -f 1)
-          {
-            echo 'Update the tap formula with these source archive values:'
-            printf '\n- url: %s\n- sha256: %s\n' "$url" "$sha256"
-          } >> "$GITHUB_STEP_SUMMARY"
+          version=${RELEASE_TAG#v}
+          asset="pl-${version}-macos-universal.tar.gz"
+          stage="$RUNNER_TEMP/pl-package"
+          mkdir -p "$stage"
+          cp .build/universal/pl LICENSE "$stage/"
+          tar --no-xattrs --no-mac-metadata -czf "$RUNNER_TEMP/$asset" -C "$stage" pl LICENSE
+          (cd "$RUNNER_TEMP" && shasum -a 256 "$asset" > "$asset.sha256")
+          cat "$RUNNER_TEMP/$asset.sha256"
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
-        # Last step, and a rerun keeps a release that already exists.
+        # A rerun keeps a release that already exists.
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "release $RELEASE_TAG already exists"
           else
             gh release create "$RELEASE_TAG" --generate-notes --verify-tag
           fi
+      - name: Name unsigned artifact
+        id: artifact
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: echo "name=pl-${RELEASE_TAG#v}-macos-universal" >> "$GITHUB_OUTPUT"
+      - name: Upload unsigned pl artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: |
+            ${{ runner.temp }}/pl-*-macos-universal.tar.gz
+            ${{ runner.temp }}/pl-*-macos-universal.tar.gz.sha256
+          if-no-files-found: error
+      - name: Release summary
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          {
+            echo "The unsigned pl-${RELEASE_TAG#v}-macos-universal.tar.gz is available as a workflow artifact."
+            echo 'The maintainer signs and notarizes it with Developer ID, then uploads it and its .sha256 to this release.'
+          } >> "$GITHUB_STEP_SUMMARY"

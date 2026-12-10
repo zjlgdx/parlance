@@ -25,12 +25,12 @@ Each check names the drift it prevents:
   skips the gate inside the script, softens it (`|| true`, continue-on-error) or narrows it would still look
   green, and one whose gate step has another name, or none, would look as if the gate never ran. The step
   that runs the gate must have the contract's name (`Gate (portable components)` in the gate job,
-  `Gate (swift)` in the swift job), no `if:`, and the contract's script line for line (no wrapping `if`, no
+  `Gate (swift)` in the swift job, `Gate (linux)` in the linux job), no `if:`, and the contract's script line for line (no wrapping `if`, no
   `set -n`) with the contract's `env:` and nothing else (no BASH_ENV, no other GATE_BASE); no `env:` or
   `defaults:` above it and no $GITHUB_ENV/$GITHUB_PATH write in the job's other steps may change how it
   runs. The script is a plain scalar or a literal block (`run: |`); a folded block
   (`run: >`) is refused, because YAML joins its lines into one and a `#` line at the top would then turn the
-  whole script into a comment. Every step of the two gate jobs is a block mapping (a flow-style
+  whole script into a comment. Every step of the three gate jobs is a block mapping (a flow-style
   `- { run: ... }` step cannot be read here), and the file holds none of the characters that only some YAML
   parsers take for a line end (U+0085, U+2028, ...), which would hide a script line from this check or from
   bash. The gate job's component list must equal scripts/gate's components minus swift, so a new component
@@ -84,13 +84,15 @@ CI_WORKFLOW = ".github/workflows/ci.yml"
 CI_IF = {
     "gate": "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository",
     "swift": "needs.gate.outputs.swift == 'true' && vars.PL_MACOS_RUNNER != ''",
+    "linux": "needs.gate.outputs.swift == 'true'",
 }
 CI_RUNS_ON = {
     "gate": "${{ fromJSON(vars.PL_LINUX_RUNNER || '\"parlance-linux\"') }}",
     "swift": "${{ fromJSON(vars.PL_MACOS_RUNNER || '\"parlance-macos\"') }}",
+    "linux": "${{ fromJSON(vars.PL_LINUX_RUNNER || '\"parlance-linux\"') }}",
 }
 CI_GATE_ENV = {"GATE_BASE": "${{ github.event.pull_request.base.sha || github.event.before }}"}
-CI_GATE_STEP = {"gate": "Gate (portable components)", "swift": "Gate (swift)"}  # scripts/land finds it by name
+CI_GATE_STEP = {"gate": "Gate (portable components)", "swift": "Gate (swift)", "linux": "Gate (linux)"}  # scripts/land finds it by name
 # A line end to Python's splitlines; to YAML parsers only some of them (YAML 1.1 ones), to bash none.
 ODD_LINE_ENDS = "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
 RUNNER_LABELS = ("parlance-linux", "parlance-macos")
@@ -485,6 +487,7 @@ def lint_ci_workflow(text, components, private=True, path=CI_WORKFLOW):
             "fi",
         ]),
         "swift": ({}, ["bash scripts/gate --require-clean swift"]),
+        "linux": ({}, ["bash scripts/gate --require-clean swift-package"]),
     }
     jobs = wf.get("jobs") if isinstance(wf, dict) else None
     if not isinstance(jobs, dict):
@@ -493,9 +496,9 @@ def lint_ci_workflow(text, components, private=True, path=CI_WORKFLOW):
     for key in ("defaults", "env"):
         if key in wf:
             err(f"{path}: workflow-level `{key}:` would change how the gate steps run")
-    ci_if = CI_IF if private else {"gate": "", "swift": ""}
-    runs_on = CI_RUNS_ON if private else {"gate": "ubuntu-24.04", "swift": "macos-26"}
-    for name in ("gate", "swift"):
+    ci_if = CI_IF if private else {"gate": "", "swift": "", "linux": CI_IF["linux"]}
+    runs_on = CI_RUNS_ON if private else {"gate": "ubuntu-24.04", "swift": "macos-26", "linux": "ubuntu-24.04"}
+    for name in ("gate", "swift", "linux"):
         job = jobs.get(name)
         if not isinstance(job, dict):
             err(f"{path}: job `{name}` is missing")
@@ -544,7 +547,7 @@ def lint_ci_workflow(text, components, private=True, path=CI_WORKFLOW):
                 err(f"{label}: the script must be exactly these lines, in this order: `{'` / `'.join(want_run)}`")
         if gate_steps != 1:
             err(f"{where} must have exactly one step that runs scripts/gate (found {gate_steps})")
-    gate, swift = jobs.get("gate"), jobs.get("swift")
+    gate = jobs.get("gate")
     if isinstance(gate, dict):
         outputs = gate.get("outputs") if isinstance(gate.get("outputs"), dict) else {}
         steps = gate.get("steps") if isinstance(gate.get("steps"), list) else []
@@ -552,8 +555,10 @@ def lint_ci_workflow(text, components, private=True, path=CI_WORKFLOW):
             isinstance(s, dict) and s.get("id") == "stage" for s in steps
         ):
             err(f"{path}: jobs.gate must output `swift: ${{{{ steps.stage.outputs.swift }}}}` from a step with id `stage`")
-    if isinstance(swift, dict) and swift.get("needs") not in ("gate", "[gate]", "[ gate ]"):
-        err(f"{path}: jobs.swift.needs must be `gate`")
+    for name in ("swift", "linux"):
+        job = jobs.get(name)
+        if isinstance(job, dict) and job.get("needs") not in ("gate", "[gate]", "[ gate ]"):
+            err(f"{path}: jobs.{name}.needs must be `gate`")
 
 
 def check_runner_labels():
@@ -674,12 +679,22 @@ jobs:
       - uses: actions/checkout@v5
       - name: Gate (swift)
         run: bash scripts/gate --require-clean swift
+  linux:
+    needs: gate
+    if: needs.gate.outputs.swift == 'true'
+    runs-on: ${{ fromJSON(vars.PL_LINUX_RUNNER || '"parlance-linux"') }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Gate (linux)
+        run: bash scripts/gate --require-clean swift-package
 """
 CI_IF_LINE = '          if [ -n "${GATE_BASE:-}" ] && [ -n "$(printf \'%s\' "$GATE_BASE" | tr -d 0)" ]; then\n'
 CI_FULL_LINE = "            bash scripts/gate --require-clean docs shell actions harness secrets\n"
 CI_SWIFT_RUN = "        run: bash scripts/gate --require-clean swift\n"
 CI_GATE_NAME = "      - name: Gate (portable components)\n"
 CI_SWIFT_NAME = "      - name: Gate (swift)\n"
+CI_LINUX_RUN = "        run: bash scripts/gate --require-clean swift-package\n"
+CI_LINUX_JOB = "  linux:\n    needs: gate\n"
 # (name, [(text in CI_SAMPLE, its replacement), ...], the problem expected): workflows that must pass ...
 CI_GOOD = [
     ("the contract's workflow", [], None),
@@ -728,15 +743,26 @@ CI_BAD = [
     ("gate job continue-on-error", [("    outputs:\n", "    continue-on-error: true\n    outputs:\n")], "`continue-on-error:` is not allowed"),
     ("gate job `if:` softened", [(" || github.event.pull_request.head.repo.full_name == github.repository", " || false")], "jobs.gate.if must be"),
     ("gate job on another runner", [
-        ("vars.PL_LINUX_RUNNER || '\"parlance-linux\"'", "vars.PL_LINUX_RUNNER || '\"ubuntu-latest\"'"),
+        ("vars.PL_LINUX_RUNNER || '\"parlance-linux\"') }}\n    outputs:", "vars.PL_LINUX_RUNNER || '\"ubuntu-latest\"') }}\n    outputs:"),
     ], "jobs.gate.runs-on must be"),
+    ("linux job on another runner", [
+        ("vars.PL_LINUX_RUNNER || '\"parlance-linux\"') }}\n    steps:", "vars.PL_LINUX_RUNNER || '\"ubuntu-latest\"') }}\n    steps:"),
+    ], "jobs.linux.runs-on must be"),
     ("no gate step", [(CI_SWIFT_RUN, "        run: echo skipped\n")], "exactly one step that runs scripts/gate (found 0)"),
     ("two gate steps", [(CI_SWIFT_RUN, CI_SWIFT_RUN + "      - run: bash scripts/gate --require-clean swift\n")], "(found 2)"),
     ("swift step with `set -n`", [
         (CI_SWIFT_RUN, "        run: |\n          set -n\n          bash scripts/gate --require-clean swift\n"),
     ], SCRIPT),
     ("swift step env", [(CI_SWIFT_RUN, "        env:\n          BASH_ENV: ./ci-skip.sh\n" + CI_SWIFT_RUN)], "`env:` must be absent"),
-    ("swift job no longer needs gate", [("    needs: gate\n", "")], "jobs.swift.needs must be"),
+    ("swift job no longer needs gate", [("  swift:\n    needs: gate\n", "  swift:\n")], "jobs.swift.needs must be"),
+    ("no linux job", [(CI_LINUX_JOB, "  other:\n    needs: gate\n")], "job `linux` is missing"),
+    ("linux job no longer needs gate", [(CI_LINUX_JOB, "  linux:\n")], "jobs.linux.needs must be"),
+    ("linux job `if:` narrowed", [(
+        "    if: needs.gate.outputs.swift == 'true'\n    runs-on: ${{ fromJSON(vars.PL_LINUX",
+        "    if: needs.gate.outputs.swift == 'true' && vars.PL_LINUX_SWIFT != ''\n    runs-on: ${{ fromJSON(vars.PL_LINUX",
+    )], "jobs.linux.if must be"),
+    ("linux job runs the swift component", [(CI_LINUX_RUN, "        run: bash scripts/gate --require-clean swift\n")], SCRIPT),
+    ("linux gate step renamed", [("      - name: Gate (linux)\n", "      - name: Gate (Linux)\n")], "must be `name: Gate (linux)`"),
     ("a PR-title step", [
         (CI_GATE_NAME, "      - run: python3 scripts/lib/check_pr_title.py \"$TITLE\"\n" + CI_GATE_NAME),
     ], "must not check the PR title"),

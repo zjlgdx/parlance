@@ -128,7 +128,8 @@ extension ModelProfileTests {
         ProviderPreset.deepseek.modelProfiles[model]?.recommendationOnly
           == ModelProfile(
             thinkingBody: ["thinking": .object(["type": .string("disabled")])],
-            maxOutputField: .maxTokens, systemRole: .system))
+            maxOutputField: .maxTokens, systemRole: .system,
+            fixesNote: model == "deepseek-flash"))
     }
   }
   @Test func unknownModelOverrideAndDeepMerge() throws {

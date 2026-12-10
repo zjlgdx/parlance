@@ -4,14 +4,17 @@ import ParlanceCore
 
 public struct Auth: AsyncParsableCommand {
   public static let configuration = CommandConfiguration(
-    commandName: "auth", abstract: "Manage API keys in Keychain.",
+    commandName: "auth",
+    abstract: KeychainStore.isAvailable ? "Manage API keys in Keychain." : "Manage API keys.",
     subcommands: [SetKey.self, Status.self, Remove.self])
   public init() {}
 
   struct Options: ParsableArguments {
     @Option(help: "Provider preset ID.") var provider: String?
 
-    func account(_ environment: CLIEnvironment) throws -> String {
+    func target(_ environment: CLIEnvironment) throws -> (
+      preset: ProviderPreset, baseURL: URL?, account: String
+    ) {
       let config = try CLIConfiguration.load(environment)
       let preset = try config.selectProvider(provider, environment: environment)
       let base = try CLIConfiguration.baseURL(
@@ -22,7 +25,7 @@ public struct Auth: AsyncParsableCommand {
           "missing providers.compatible.base_url. Set it in config.toml before managing its key.",
           environment)
       }
-      return account
+      return (preset, base, account)
     }
   }
 
@@ -33,7 +36,16 @@ public struct Auth: AsyncParsableCommand {
 
     mutating func run() async throws {
       let environment = CLIEnvironment.current
-      let account = try options.account(environment)
+      let (preset, base, account) = try options.target(environment)
+      guard environment.keychainAvailable else {
+        let sources = KeySources(preset: preset, baseURL: base, usesKeychain: false)
+        try cliFail(
+          3,
+          sources.changedOrigin
+            ? "there is no Keychain on this system, and a named preset on another origin reads no environment variable or api_key_cmd. Use compatible for a custom origin."
+            : "there is no Keychain on this system. Set \(preset.apiKeyEnvironmentVariable) or configure api_key_cmd.",
+          environment)
+      }
       let key: String
       do {
         if environment.stdinIsTTY {
@@ -65,12 +77,18 @@ public struct Auth: AsyncParsableCommand {
 
   struct Remove: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-      commandName: "remove", abstract: "Remove a stored Keychain key.")
+      commandName: "remove",
+      abstract: KeychainStore.isAvailable
+        ? "Remove a stored Keychain key." : "Remove a stored key.")
     @OptionGroup var options: Options
 
     mutating func run() async throws {
       let environment = CLIEnvironment.current
-      let account = try options.account(environment)
+      let account = try options.target(environment).account
+      guard environment.keychainAvailable else {
+        environment.stderr("pl: there is no Keychain on this system; nothing to remove.\n")
+        return
+      }
       do {
         try keychain(environment).delete(account: account)
       } catch KeychainError.notFound {

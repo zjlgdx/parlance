@@ -1,46 +1,66 @@
 import Foundation
 
-struct ClaudeSessionSource: SessionSource {
-  let environment: CLIEnvironment
+public struct ClaudeSessionSource: SessionSource {
+  let access: SessionFileAccess
 
-  func sessions(cwd: String) throws -> [SessionRef] {
+  public init(access: SessionFileAccess) { self.access = access }
+
+  public func sessions(cwd: String) throws -> [SessionRef] {
     let encoded = cwd.unicodeScalars.map { scalar -> String in
       let value = scalar.value
       return (65...90).contains(value) || (97...122).contains(value) || (48...57).contains(value)
         ? String(scalar) : "-"
     }.joined()
-    let directory = environment.homeDirectory + "/.claude/projects/" + encoded
-    return try environment.listSessionDirectory(directory).compactMap { path in
+    let directory = access.homeDirectory + "/.claude/projects/" + encoded
+    return try access.listDirectory(directory).compactMap { path in
       guard path.hasSuffix(".jsonl") else { return nil }
-      var metadata: [String: Any]?
-      do {
-        try environment.readSessionLines(path) { data in
-          guard let record = SessionLines.object(data), record["isSidechain"] as? Bool != true,
-            record["cwd"] is String
-          else { return true }
-          metadata = record
-          return false
-        }
-        guard let metadata, metadata["cwd"] as? String == cwd else { return nil }
-        return SessionRef(
-          id: URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent,
-          started: SessionLines.date(metadata["timestamp"]),
-          modified: try environment.sessionModificationDate(path), path: path,
-          version: metadata["version"] as? String ?? "unknown")
-      } catch { return nil }
+      return metadata(path: path, cwd: cwd).ref
     }
   }
 
-  func turns(in session: SessionRef) throws -> [SessionTurn] {
+  func files() -> [String] {
+    let projects = (try? access.listDirectory(access.homeDirectory + "/.claude/projects")) ?? []
+    return projects.flatMap { (try? access.listDirectory($0)) ?? [] }
+      .filter { $0.hasSuffix(".jsonl") }
+  }
+
+  func metadata(path: String, cwd: String? = nil, modified: Date? = nil) -> SessionMetadata {
+    var metadata: [String: Any]?
+    var sawSidechain = false
+    do {
+      try access.readLines(path) { data in
+        guard let record = SessionLines.object(data) else { return true }
+        if record["isSidechain"] as? Bool == true {
+          sawSidechain = true
+          return true
+        }
+        guard record["cwd"] is String else { return true }
+        metadata = record
+        return false
+      }
+      guard let metadata, let metadataCwd = metadata["cwd"] as? String else {
+        return sawSidechain ? .skipped : .unrecognized
+      }
+      guard cwd == nil || metadataCwd == cwd else { return .skipped }
+      return .session(
+        SessionRef(
+          id: URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent,
+          started: SessionLines.date(metadata["timestamp"]),
+          modified: try modified ?? access.modificationDate(path), path: path,
+          version: metadata["version"] as? String ?? "unknown", cwd: metadataCwd))
+    } catch { return .unrecognized }
+  }
+
+  public func turns(in session: SessionRef) throws -> [SessionTurn] {
     var parser = ClaudeSessionParser()
-    try environment.readSessionLines(session.path) { data in
+    try access.readLines(session.path) { data in
       parser.feed(data)
       return true
     }
     return parser.turns
   }
 
-  func makeParser() -> any SessionParsing { ClaudeSessionParser() }
+  public func makeParser() -> any SessionParsing { ClaudeSessionParser() }
 }
 
 struct ClaudeSessionParser: SessionParsing {

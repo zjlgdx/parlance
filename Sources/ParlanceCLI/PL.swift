@@ -1,4 +1,5 @@
 import ArgumentParser
+import ParlanceCore
 
 /// The root command of `pl`. Without arguments it prints its help.
 public struct PL: AsyncParsableCommand {

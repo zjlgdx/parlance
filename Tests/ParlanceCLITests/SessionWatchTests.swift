@@ -1,9 +1,12 @@
 import Foundation
-import ParlanceCore
 import Testing
-import os
 
 @testable import ParlanceCLI
+@testable import ParlanceCore
+
+#if canImport(os)
+  import os
+#endif
 
 @Suite(.timeLimit(.minutes(1)))
 struct SessionWatchTests {

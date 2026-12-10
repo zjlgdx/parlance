@@ -333,9 +333,9 @@ public struct SectionStreamParser: Sendable, Equatable {
       // A closer whose opener the field already holds pairs with that quoted markup
       // (`<does>d<efects>e</efects>`), not with the field.
       guard stack.count > 1, case let item = stack[stack.count - 2].tag, Self.isRepeatedItem(item),
-        frame.text.range(
+        TextRegex.firstRange(
           of: "<\\s*\(NSRegularExpression.escapedPattern(for: name))(?=[\\s\"'/>]|$)",
-          options: .regularExpression) == nil
+          in: frame.text) == nil
       else { return .none }
       let next = String(rest)
       var partial = rest.isEmpty

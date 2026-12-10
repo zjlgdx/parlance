@@ -1,6 +1,10 @@
-import CryptoKit
-import Darwin
 import Foundation
+
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#endif
 
 public struct GlossaryEntry: Codable, Sendable, Equatable {
   public var target: String
@@ -41,7 +45,7 @@ public struct GlossaryEntry: Codable, Sendable, Equatable {
 
   public var guid: String {
     "parlance-"
-      + SHA256.hash(data: Data(identity.utf8)).prefix(8)
+      + SHA256Digest.hash(identity.utf8).prefix(8)
       .map { String(format: "%02x", $0) }.joined()
   }
 
@@ -69,8 +73,7 @@ public struct GlossaryEntry: Codable, Sendable, Equatable {
     copy.note = try note.map { try check($0, field: "note", limit: 200) }
     for (field, language) in [("target_lang", targetLanguage), ("native_lang", nativeLanguage)] {
       guard
-        language.range(of: #"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$"#, options: .regularExpression)
-          != nil
+        TextRegex.firstRange(of: #"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$"#, in: language) != nil
       else { throw AdmissionError(field: field) }
     }
     guard Self.validDate(added) else { throw AdmissionError(field: "added") }
@@ -303,7 +306,7 @@ public enum Glossary {
           pattern: NSRegularExpression.escapedPattern(for: native))
         ranges += pattern.matches(in: text, range: whole).map(\.range)
       }
-      let length = ranges.compactMap { Range($0, in: text).map { text[$0].count } }.max() ?? 0
+      let length = ranges.map { text[TextRegex.range($0, in: text)].count }.max() ?? 0
       if length > 0 { candidates.append((entry, ranges, length, entry.identity)) }
     }
     candidates.sort {

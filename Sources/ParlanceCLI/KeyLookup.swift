@@ -11,7 +11,8 @@ struct KeyLookup {
     let interactive = KeychainStore.interactionAllowed(
       stderrIsTerminal: environment.stderrIsTTY, environment: environment.variables)
     self.environment = environment
-    self.sources = KeySources(preset: preset, baseURL: baseURL, usesKeychain: interactive)
+    self.sources = KeySources(
+      preset: preset, baseURL: baseURL, usesKeychain: interactive && environment.keychainAvailable)
     self.command = command
     self.store = environment.makeKeychain(interactive)
   }
@@ -43,7 +44,9 @@ struct KeyLookup {
     }
     if sources.changedOrigin && !sources.usesKeychain {
       environment.stderr(
-        "pl: this named preset has no key source in non-interactive mode. Use compatible for a custom origin.\n"
+        environment.keychainAvailable
+          ? "pl: this named preset has no key source in non-interactive mode. Use compatible for a custom origin.\n"
+          : "pl: this named preset has no key source on Linux. Use compatible for a custom origin.\n"
       )
     }
     if let variable = sources.environmentVariable, let value = environment.variables[variable],
@@ -66,7 +69,7 @@ struct KeyLookup {
           3, "could not read Keychain. Check Keychain access or set an environment key.",
           environment)
       }
-    } else {
+    } else if environment.keychainAvailable {
       environment.stderr("pl: Keychain skipped in non-interactive mode.\n")
     }
     if sources.usesCommand, let command {
@@ -90,9 +93,12 @@ struct KeyLookup {
         3, "api_key_cmd \(detail); run the api_key_cmd yourself to see its output.", environment)
     }
     if sources.effectiveRequiresKey {
+      let variable = provider.preset.apiKeyEnvironmentVariable
       try cliFail(
         3,
-        "an API key is required. Please set \(provider.preset.apiKeyEnvironmentVariable), use pl auth set or configure api_key_cmd.",
+        environment.keychainAvailable
+          ? "an API key is required. Please set \(variable), use pl auth set or configure api_key_cmd."
+          : "an API key is required. Please set \(variable) or configure api_key_cmd.",
         environment)
     }
     return nil
@@ -106,7 +112,7 @@ struct KeyLookup {
     var keychainUsable = false
     var parts: [String] = []
     if envUsable { parts.append("env (used)") }
-    if let account = sources.keychainAccount {
+    if environment.keychainAvailable, let account = sources.keychainAccount {
       do {
         if try store.exists(account: account) {
           keychainUsable = sources.usesKeychain

@@ -1,7 +1,19 @@
-import Darwin
-import Dispatch
 import ParlanceCore
-import os
+
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#endif
+#if canImport(Darwin)
+  import Dispatch
+#else
+  // Linux's Dispatch has no Sendable annotations.
+  @preconcurrency import Dispatch
+#endif
+#if canImport(os)
+  import os
+#endif
 
 /// Subscribes for interrupt counts and returns a function that removes the subscription.
 public struct CLIInterruptSource: Sendable {
@@ -22,9 +34,15 @@ public struct CLIInterruptSource: Sendable {
     let address = { (handler: sig_t?) in handler.map { unsafeBitCast($0, to: Int.self) } }
     if address(previous) == address(SIG_IGN) { return {} }
     let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
-    source.setEventHandler { [weak source] in
-      if let source { receive(source.data) }
-    }
+    #if canImport(Darwin)
+      source.setEventHandler { [weak source] in
+        if let source { receive(source.data) }
+      }
+    #else
+      // DispatchSourceSignal is not class-bound here, so it cannot be captured weakly; the
+      // returned closure's cancel() releases the handler and with it the cycle.
+      source.setEventHandler { receive(source.data) }
+    #endif
     source.activate()
     return {
       source.cancel()

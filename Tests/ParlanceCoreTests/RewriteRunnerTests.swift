@@ -1,7 +1,11 @@
+import Foundation
 import Testing
-import os
 
 @testable import ParlanceCore
+
+#if canImport(os)
+  import os
+#endif
 
 /// Yields its events and then ends the stream normally, without `.finished` and without an error.
 struct FinishingProvider: LLMProvider {
@@ -183,6 +187,69 @@ struct RewriteRunnerTests {
     #expect(token.isCancelled)
   }
 
+  /// #528: deepseek-flash without thinking ended about four in ten case B replies after alts,
+  /// whatever the system prompt said; a note after the draft brought the fixes section back. Only
+  /// a model whose profile asks for it gets the note, for an input the core classifies as case B
+  /// with fixes on, after any glossary paragraph; every other request is unchanged.
+  @Test func fixesNoteFollowsTheDraft() async throws {
+    func sent(_ input: String, _ settings: RewriteSettings, store: GlossaryStore? = nil)
+      async throws -> (String?, String?)
+    {
+      let provider = MockProvider(scripts: [
+        [
+          .event(.text("<best>b</best><gloss>g</gloss><alts><alt><text>t</text><note>n</note>")),
+          .event(.text("</alt></alts>")), .event(.finished(.stop)),
+        ]
+      ])
+      var prepared: String?
+      for try await update in RewriteRunner.run(
+        input: input, settings: settings, provider: provider, cancellation: LLMCancellation(),
+        glossaryStore: store)
+      {
+        if case .prepared(let value) = update { prepared = value.message }
+      }
+      let request = provider.recordedRequests.first
+      #expect(prepared == request?.messages.last?.content)
+      return (prepared, request?.messages.first?.content)
+    }
+    let note = RewritePrompt.fixesNote
+    #expect(note.hasPrefix("\n\n(Not part of the draft: "))
+    #expect(note.contains("case B"))
+    #expect(note.contains("end the answer with the fixes section after alts"))
+    let on = RewriteSettings(fixesNote: true)
+    let english = "pls check why this test fail"
+    let (noted, system) = try await sent(english, on)
+    #expect(noted == english + note)
+    // The note changes only the user message.
+    #expect(system == RewritePrompt.system(settings: RewriteSettings()))
+    var correct = on
+    correct.mode = .correct
+    #expect(try await sent(english, correct).0 == english + note)
+    #expect(try await sent("看看这个测试为什么失败", on).0 == "看看这个测试为什么失败")
+    var noFixes = on
+    noFixes.includeFixes = false
+    #expect(try await sent(english, noFixes).0 == english)
+    #expect(try await sent(english, RewriteSettings()).0 == english)
+    let directory = glossaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = GlossaryStore(directory: directory)
+    try store.add(glossaryEntry())
+    let limited = "check the rate limit"
+    #expect(
+      try await sent(limited, on, store: store).0
+        == limited + Glossary.paragraph([glossaryEntry()], explain: false) + note)
+  }
+
+  /// #528: only deepseek-flash, where the note was measured, asks for it.
+  @Test func fixesNoteProfiles() {
+    for preset in ProviderPreset.all {
+      for (model, profile) in preset.modelProfiles {
+        #expect(profile.fixesNote == (model == "deepseek-flash"), "\(preset.id) \(model)")
+      }
+    }
+    #expect(ProviderPreset.deepseek.defaultModel == "deepseek-flash")
+  }
+
   @Test func requestAndUpdates() async throws {
     let provider = MockProvider(scripts: [
       [
@@ -277,13 +344,13 @@ private func replySteps(_ text: String) -> [MockProvider.Step] {
 }
 
 private func protectedRun(
-  _ provider: MockProvider, input: String = "fooBar",
+  _ provider: MockProvider, input: String = "fooBar", settings: RewriteSettings = RewriteSettings(),
   cancellation: LLMCancellation = LLMCancellation()
 ) async throws -> (RewriteResult, [RewriteUpdate]) {
   try await bounded {
     var updates: [RewriteUpdate] = []
     for try await update in RewriteRunner.run(
-      input: input, settings: RewriteSettings(), provider: provider, cancellation: cancellation)
+      input: input, settings: settings, provider: provider, cancellation: cancellation)
     {
       updates.append(update)
       if case .completed(let result) = update { return (result, updates) }
@@ -403,6 +470,22 @@ struct TermRewriteTests {
     #expect(second.hasPrefix(first))
     #expect(second.contains("previous answer"))
     #expect(second.contains("⟦0⟧ ×2, ⟦1⟧ ×1"))
+  }
+
+  @Test func strictRetryKeepsTheFixesNote() async throws {
+    let good = "use ⟦0⟧ and ⟦0⟧ with ⟦1⟧"
+    let provider = MockProvider(scripts: [
+      replySteps(protectedReply("use ⟦0⟧ with ⟦1⟧", alt: good)),
+      replySteps(protectedReply(good)),
+    ])
+    let (result, _) = try await protectedRun(
+      provider, input: "use fooBar and fooBar with --flag",
+      settings: RewriteSettings(fixesNote: true))
+    #expect(result.strictRetried)
+    #expect(provider.recordedRequests.count == 2)
+    for request in provider.recordedRequests {
+      #expect(request.messages.last?.content == good + RewritePrompt.fixesNote)
+    }
   }
 
   @Test(arguments: [false, true]) func versionsFailSeparately(bestFails: Bool) async throws {

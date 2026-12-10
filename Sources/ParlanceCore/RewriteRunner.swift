@@ -83,17 +83,20 @@ public enum RewriteRunner {
     cancellation: LLMCancellation, glossaryStore: GlossaryStore? = nil
   ) -> AsyncThrowingStream<RewriteUpdate, any Error> {
     let (stream, continuation) = AsyncThrowingStream<RewriteUpdate, any Error>.makeStream()
-    let task = Task {
+    startProducer(continuation, cancellation: cancellation) {
       var protection = TermProtection.protect(input)
       let read = settings.glossaryEnabled ? glossaryStore?.read() ?? GlossaryRead() : GlossaryRead()
       let glossary = Glossary.match(
         read.entries, in: protection.text,
         targetLanguage: settings.targetLanguage, nativeLanguage: settings.nativeLanguage)
       if !glossary.isEmpty { protection = TermProtection.protect(input, glossary: glossary) }
-      let message = protection.text + Glossary.paragraph(glossary, explain: false)
+      let inputCase = RewriteCase.classify(protection, settings: settings)
+      let message =
+        protection.text + Glossary.paragraph(glossary, explain: false)
+        + (settings.fixesNote && settings.includeFixes && inputCase == .polish
+          ? RewritePrompt.fixesNote : "")
       continuation.yield(
         .prepared(PreparedRewrite(glossary: glossary, message: message, warnings: read.warnings)))
-      let inputCase = RewriteCase.classify(protection, settings: settings)
       let first = await attempt(
         settings: settings, protection: protection, inputCase: inputCase, strict: false,
         provider: provider, message: message,
@@ -124,12 +127,6 @@ public enum RewriteRunner {
       result.glossary = glossary
       continuation.yield(.completed(result))
       continuation.finish()
-    }
-    continuation.onTermination = { reason in
-      if case .cancelled = reason {
-        cancellation.cancel()
-        task.cancel()
-      }
     }
     return stream
   }

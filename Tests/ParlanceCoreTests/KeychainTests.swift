@@ -1,7 +1,10 @@
 import Foundation
 import ParlanceCore
-import Security
 import Testing
+
+#if canImport(Security)
+  import Security
+#endif
 
 struct KeychainTests {
   @Test(arguments: [
@@ -64,20 +67,22 @@ struct KeychainTests {
     #expect(KeychainAccount.for(provider) == expected)
   }
 
-  @Test(arguments: [
-    (errSecItemNotFound, KeychainError.notFound),
-    (errSecAuthFailed, .denied),
-    (errSecUserCanceled, .denied),
-    (errSecInteractionNotAllowed, .locked),
-    (errSecNotAvailable, .unavailable),
-    (errSecNoSuchKeychain, .unavailable),
-    (OSStatus(-12345), .other(-12345)),
-    (errSecDecode, .other(errSecDecode)),
-    (errSecParam, .other(errSecParam)),
-  ])
-  func classifiesStatus(status: OSStatus, expected: KeychainError) {
-    #expect(KeychainError(status: status) == expected)
-  }
+  #if canImport(Security)
+    @Test(arguments: [
+      (errSecItemNotFound, KeychainError.notFound),
+      (errSecAuthFailed, .denied),
+      (errSecUserCanceled, .denied),
+      (errSecInteractionNotAllowed, .locked),
+      (errSecNotAvailable, .unavailable),
+      (errSecNoSuchKeychain, .unavailable),
+      (OSStatus(-12345), .other(-12345)),
+      (errSecDecode, .other(errSecDecode)),
+      (errSecParam, .other(errSecParam)),
+    ])
+    func classifiesStatus(status: OSStatus, expected: KeychainError) {
+      #expect(KeychainError(status: status) == expected)
+    }
+  #endif
 
   @Test func interactionPolicy() {
     #expect(KeychainStore.interactionAllowed(stderrIsTerminal: true, environment: [:]))
@@ -94,12 +99,32 @@ struct KeychainTests {
       KeychainStore.interactionAllowed(stderrIsTerminal: true, environment: ["TERM": "test"]))
   }
 
-  @Test func nonInteractiveReadIsRefused() {
-    let store = KeychainStore(service: "com.parlance.tests.keychain", allowsInteraction: false)
-    #expect(throws: KeychainError.interactionNotAllowed) {
-      try store.read(account: "probe-\(UUID())")
+  #if canImport(Security)
+    @Test func nonInteractiveReadIsRefused() {
+      let store = KeychainStore(service: "com.parlance.tests.keychain", allowsInteraction: false)
+      #expect(throws: KeychainError.interactionNotAllowed) {
+        try store.read(account: "probe-\(UUID())")
+      }
     }
-  }
+
+    @Test func storeIsAvailable() {
+      #expect(KeychainStore.isAvailable)
+    }
+  #else
+    @Test func storeIsUnavailableWithoutSecurity() {
+      #expect(!KeychainStore.isAvailable)
+      for allowsInteraction in [true, false] {
+        let store = KeychainStore(
+          service: "com.parlance.tests.keychain", allowsInteraction: allowsInteraction)
+        #expect(throws: KeychainError.unavailable) { try store.read(account: "probe") }
+        #expect(throws: KeychainError.unavailable) { try store.exists(account: "probe") }
+        #expect(throws: KeychainError.unavailable) {
+          try store.write(account: "probe", secret: "pl-test-fake-key")
+        }
+        #expect(throws: KeychainError.unavailable) { try store.delete(account: "probe") }
+      }
+    }
+  #endif
 
   @Test func storeDefaults() {
     let store = KeychainStore()

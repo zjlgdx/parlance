@@ -204,49 +204,51 @@ struct MessagesWireTests {
           : (retry ? [.retrying(after: .milliseconds(500), cause: expected.code)] : [])))
     #expect(fixture.requests.count == (retry ? 2 : 1))
   }
-  @Test func textTimers() async throws {
-    let clock = ManualClock()
-    let fixture = Fixture(.claude, scripts: [[.hang]], clock: clock)
-    let probe = Probe(fixture.stream())
-    try await fixture.waitForRequests(1)
-    try await clock.waitForSleeper(at: HTTPProvider.Limits.firstToken)
-    let task = try await dataTask(fixture)
-    deliver(textChunk("first", preset: .claude), fixture: fixture, task: task)
-    #expect(try await probe.next() == .text("first"))
-    try await clock.waitForSleeper(at: .seconds(15))
-    #expect(!clock.hasSleeper(at: HTTPProvider.Limits.firstToken))
-    clock.advance(by: .seconds(14))
-    deliver(textChunk("second", preset: .claude), fixture: fixture, task: task)
-    #expect(try await probe.next() == .text("second"))
-    try await clock.waitForSleeper(at: .seconds(29))
-    clock.advance(by: .seconds(15))
-    let result = try await probe.finished()
-    #expect(result.events == [.text("first"), .text("second")])
-    #expect(result.error == .timeout(.idle))
-    #expect(fixture.requests.count == 1)
-  }
-  // claude-haiku-5-5 thinks before its first text (#89); none of these events is text.
-  @Test func thinkingEventsDoNotStopFirstTokenTimer() async throws {
-    let clock = ManualClock()
-    let fixture = Fixture(.claude, scripts: [[.hang]], clock: clock)
-    let probe = Probe(fixture.stream())
-    try await fixture.waitForRequests(1)
-    let task = try await dataTask(fixture)
-    clock.advance(by: HTTPProvider.Limits.firstToken - .seconds(1))
-    for event in [
-      #"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
-      #"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}"#,
-      #"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"x"}}"#,
-      #"{"type":"ping"}"#,
-      #"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":""}}"#,
-    ] {
-      deliver(sse(event), fixture: fixture, task: task)
+  #if canImport(Darwin)
+    @Test func textTimers() async throws {
+      let clock = ManualClock()
+      let fixture = Fixture(.claude, scripts: [[.hang]], clock: clock)
+      let probe = Probe(fixture.stream())
+      try await fixture.waitForRequests(1)
+      try await clock.waitForSleeper(at: HTTPProvider.Limits.firstToken)
+      let task = try await dataTask(fixture)
+      deliver(textChunk("first", preset: .claude), fixture: fixture, task: task)
+      #expect(try await probe.next() == .text("first"))
+      try await clock.waitForSleeper(at: .seconds(15))
+      #expect(!clock.hasSleeper(at: HTTPProvider.Limits.firstToken))
+      clock.advance(by: .seconds(14))
+      deliver(textChunk("second", preset: .claude), fixture: fixture, task: task)
+      #expect(try await probe.next() == .text("second"))
+      try await clock.waitForSleeper(at: .seconds(29))
+      clock.advance(by: .seconds(15))
+      let result = try await probe.finished()
+      #expect(result.events == [.text("first"), .text("second")])
+      #expect(result.error == .timeout(.idle))
+      #expect(fixture.requests.count == 1)
     }
-    clock.advance(by: .seconds(1))
-    let result = try await probe.finished()
-    #expect(result.events.isEmpty)
-    #expect(result.error == .timeout(.firstToken))
-  }
+    // claude-haiku-5-5 thinks before its first text (#89); none of these events is text.
+    @Test func thinkingEventsDoNotStopFirstTokenTimer() async throws {
+      let clock = ManualClock()
+      let fixture = Fixture(.claude, scripts: [[.hang]], clock: clock)
+      let probe = Probe(fixture.stream())
+      try await fixture.waitForRequests(1)
+      let task = try await dataTask(fixture)
+      clock.advance(by: HTTPProvider.Limits.firstToken - .seconds(1))
+      for event in [
+        #"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+        #"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}"#,
+        #"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"x"}}"#,
+        #"{"type":"ping"}"#,
+        #"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":""}}"#,
+      ] {
+        deliver(sse(event), fixture: fixture, task: task)
+      }
+      clock.advance(by: .seconds(1))
+      let result = try await probe.finished()
+      #expect(result.events.isEmpty)
+      #expect(result.error == .timeout(.firstToken))
+    }
+  #endif
   @Test func nullStopReasonIsNotTerminal() async throws {
     let fixture = Fixture(
       .claude,
@@ -306,25 +308,27 @@ struct MessagesWireTests {
         .text("hello"), .usage(.init(promptTokens: 0, completionTokens: 0)), .finished(.stop),
       ])
   }
-  @Test func pingExtendsIdle() async throws {
-    let clock = ManualClock()
-    let fixture = Fixture(
-      .claude, scripts: [[.data(textChunk("start", preset: .claude)), .hang]], clock: clock)
-    let probe = Probe(fixture.stream())
-    #expect(try await probe.next() == .text("start"))
-    let task = try await dataTask(fixture)
-    clock.advance(by: .seconds(14))
-    deliver(sse(#"{"type":"ping"}"#), fixture: fixture, task: task)
-    try await clock.waitForSleeper(at: .seconds(29))
-    clock.advance(by: .seconds(14))
-    deliver(finishChunk("stop", preset: .claude), fixture: fixture, task: task)
-    let result = try await probe.finished()
-    #expect(result.error == nil)
-    #expect(
-      result.events == [
-        .text("start"), .usage(.init(promptTokens: 0, completionTokens: 3)), .finished(.stop),
-      ])
-  }
+  #if canImport(Darwin)
+    @Test func pingExtendsIdle() async throws {
+      let clock = ManualClock()
+      let fixture = Fixture(
+        .claude, scripts: [[.data(textChunk("start", preset: .claude)), .hang]], clock: clock)
+      let probe = Probe(fixture.stream())
+      #expect(try await probe.next() == .text("start"))
+      let task = try await dataTask(fixture)
+      clock.advance(by: .seconds(14))
+      deliver(sse(#"{"type":"ping"}"#), fixture: fixture, task: task)
+      try await clock.waitForSleeper(at: .seconds(29))
+      clock.advance(by: .seconds(14))
+      deliver(finishChunk("stop", preset: .claude), fixture: fixture, task: task)
+      let result = try await probe.finished()
+      #expect(result.error == nil)
+      #expect(
+        result.events == [
+          .text("start"), .usage(.init(promptTokens: 0, completionTokens: 3)), .finished(.stop),
+        ])
+    }
+  #endif
   @Test(arguments: ["[]", "broken"])
   func malformedPayload(payload: String) async throws {
     let fixture = Fixture(.claude, scripts: [[.data(sse(payload)), .hang]])

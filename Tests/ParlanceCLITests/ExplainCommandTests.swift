@@ -2,21 +2,24 @@ import Dispatch
 import Foundation
 import ParlanceCore
 import Testing
-import os
 
 @testable import ParlanceCLI
+
+#if canImport(os)
+  import os
+#endif
 
 /// #468: the line the translating quick request ends with, for an English or Chinese input.
 private let translates =
   "\n\nWrite <translation> in Chinese, Simplified, the native language, unless the input is itself "
   + "written in Chinese, Simplified; then write it in English."
 
-private let quickReply = """
+let quickReply = """
   <translation>Translation.</translation><plain>Simple explanation.</plain><terms><term><word>pool</word><ipa>puːl</ipa><meaning>shared resources</meaning><here>connections</here></term><term><word>empty</word><meaning>none</meaning><here>no connections</here></term></terms>
   """
 private let pemNotice =
   "pl: a PEM block was redacted from the text sent; a stray marker takes the text around it too. Use --show-sent to inspect.\n"
-private func reply(_ text: String = quickReply, finish: LLMFinishReason = .stop) -> [MockProvider
+func reply(_ text: String = quickReply, finish: LLMFinishReason = .stop) -> [MockProvider
   .Step]
 {
   [
@@ -29,7 +32,7 @@ private func fakePEM(_ body: String = "obviously fake body") -> String {
 }
 
 /// One-shot observation with a deadline, used instead of polling or synchronization sleeps.
-private final class ExplainNotice<Value: Sendable>: Sendable {
+final class ExplainNotice<Value: Sendable>: Sendable {
   private struct Deadline: Error {}
   private struct State {
     var result: Result<Value, any Error>?
@@ -63,7 +66,7 @@ private final class ExplainNotice<Value: Sendable>: Sendable {
 }
 
 /// MockProvider's delay advances only when the test releases it; the observation is bounded.
-private struct ExplainClock: Clock {
+struct ExplainClock: Clock {
   typealias Instant = ContinuousClock.Instant
   let now = ContinuousClock.now
   var minimumResolution: Duration { .nanoseconds(1) }
@@ -77,9 +80,11 @@ private struct ExplainClock: Clock {
   func advance() { release.send(true) }
 }
 
-private final class ExplainHarness: LLMProvider, Sendable {
+final class ExplainHarness: LLMProvider, Sendable {
   struct State {
     var out = ""
+    var writes: [String] = []
+    var outputAtProviderCalls: [String] = []
     var err = ""
     var reads = 0
     var contextReads: [String] = []
@@ -109,7 +114,10 @@ private final class ExplainHarness: LLMProvider, Sendable {
   func stream(_ request: LLMRequest, cancellation: LLMCancellation) -> AsyncThrowingStream<
     LLMEvent, any Error
   > {
-    state.withLock { $0.tokens.append(cancellation) }
+    state.withLock {
+      $0.tokens.append(cancellation)
+      $0.outputAtProviderCalls.append($0.out)
+    }
     let stream = provider.stream(request, cancellation: cancellation)
     called.send(true)
     return stream
@@ -133,7 +141,10 @@ private final class ExplainHarness: LLMProvider, Sendable {
         return stdin
       },
       stdout: { text in
-        self.state.withLock { $0.out += text }
+        self.state.withLock {
+          $0.out += text
+          $0.writes.append(text)
+        }
         if text.contains("Translation.") {
           self.displayed.send(true)
           if interruptOnTranslation { self.signal() }
@@ -1753,7 +1764,7 @@ extension SessionCommandTests {
   }
 }
 
-private let documentReply = """
+let documentReply = """
   <gist>Document overview.</gist><decisions><decision>Approve plan.</decision></decisions><parts><part><heading>First</heading><plain>First explanation.</plain></part><part><heading>Second</heading><plain>Second explanation.</plain></part></parts><terms><term><word>pool</word><ipa>puːl</ipa><meaning>resources</meaning><here>connections</here></term></terms>
   """
 

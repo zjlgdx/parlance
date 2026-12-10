@@ -1,5 +1,8 @@
 import Foundation
-import os
+
+#if canImport(os)
+  import os
+#endif
 
 public struct MockProvider: LLMProvider {
   public enum Step: Sendable {

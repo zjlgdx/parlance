@@ -3,9 +3,12 @@ import Dispatch
 import Foundation
 import ParlanceCore
 import Testing
-import os
 
 @testable import ParlanceCLI
+
+#if canImport(os)
+  import os
+#endif
 
 /// A one-shot notification with a failure deadline; no polling or synchronization sleeps.
 private final class InterruptNotice<Value: Sendable>: Sendable {

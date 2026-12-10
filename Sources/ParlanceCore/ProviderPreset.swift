@@ -63,15 +63,19 @@ public struct ModelProfile: Sendable, Equatable {
   /// Tokens added to a request's output limit for a model that thinks before answering: its
   /// thinking counts toward the same limit, and the request's limit is sized for the visible text.
   public var thinkingHeadroom: Int
+  /// #528: rewrites append `RewritePrompt.fixesNote` to a case B draft for this model.
+  public var fixesNote: Bool
   public init(
     thinkingBody: [String: JSONValue] = [:], maxOutputField: MaxOutputField = .none,
-    systemRole: SystemRole = .system, thinkingHeadroom: Int = 0, reasoning: ReasoningProfile? = nil
+    systemRole: SystemRole = .system, thinkingHeadroom: Int = 0, reasoning: ReasoningProfile? = nil,
+    fixesNote: Bool = false
   ) {
     self.reasoning = reasoning
     self.thinkingBody = thinkingBody
     self.maxOutputField = maxOutputField
     self.systemRole = systemRole
     self.thinkingHeadroom = thinkingHeadroom
+    self.fixesNote = fixesNote
   }
 }
 public struct ModelOverride: Sendable, Equatable {
@@ -139,7 +143,9 @@ public struct ProviderPreset: Sendable, Equatable {
             reasoning: ReasoningProfile(
               efforts: [.low, .high, .max], onEffort: .high,
               offBody: ["thinking": .object(["type": .string("disabled")])],
-              mapping: .deepseek, recommendedEffort: "none", recommendedThinking: .off))
+              mapping: .deepseek, recommendedEffort: "none", recommendedThinking: .off),
+            // #528: measured on deepseek-flash only.
+            fixesNote: $0 == "deepseek-flash")
         )
       }))
   public static let gemini = ProviderPreset(
@@ -248,6 +254,11 @@ public struct ResolvedProvider: Sendable, Equatable {
         request.messages.filter { $0.role != .system }.map {
           .object(["role": .string($0.role.rawValue), "content": .string($0.content)])
         })
+      // Automatic caching: the breakpoint sits on the last block and moves with the conversation.
+      // A `cache_control` from the user's extra_body is kept as written.
+      if request.cachesPrompt, body["cache_control"] == nil {
+        body["cache_control"] = .object(["type": .string("ephemeral")])
+      }
       return body
     }
     let role = override?.systemRole ?? profile?.systemRole ?? .system

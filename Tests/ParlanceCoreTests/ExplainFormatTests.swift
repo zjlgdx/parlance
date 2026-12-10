@@ -22,6 +22,25 @@ struct ExplainFormatTests {
     return try JSONDecoder().decode([Sample].self, from: Data(contentsOf: url))
   }
 
+  /// Samples whose comments only the language recognizer confirms as native. Linux has no
+  /// recognizer, so they keep the comment translation there (CLI design §4).
+  static let recognizerConfirmedNative: Set<String> = [
+    "native-en-comments", "native-en-comments-latin-target", "native-en-comments-url",
+    "native-zh-comments-ja-target", "native-ja-comment-zh-target",
+  ]
+
+  static func expectedHasProse(_ sample: Sample) -> Bool? {
+    #if canImport(NaturalLanguage)
+      return sample.hasProse
+    #else
+      if recognizerConfirmedNative.contains(sample.id) {
+        #expect(sample.hasProse == false, "\(sample.id) is listed as recognizer-confirmed native")
+        return true
+      }
+      return sample.hasProse
+    #endif
+  }
+
   @Test func labelledCorpus() throws {
     for sample in try Self.corpus() {
       let settings = ExplainSettings(targetLanguage: sample.target, nativeLanguage: sample.native)
@@ -32,7 +51,7 @@ struct ExplainFormatTests {
           continue
         }
         #expect(code.kind.rawValue == sample.kind, "\(sample.id)")
-        #expect(code.hasProse == sample.hasProse, "\(sample.id)")
+        #expect(code.hasProse == Self.expectedHasProse(sample), "\(sample.id)")
         #expect(code.text == sample.expected, "\(sample.id)")
         #expect(ExplainFormat.detect(code.text, settings: settings) == format, "\(sample.id)")
       } else {
@@ -391,4 +410,86 @@ struct ExplainFormatTests {
     }
   }
 
+  /// Regex search matches whole Characters on every platform: a combining mark belongs to the
+  /// letter or digit before it, and "\r\n" is one Character that `$` and `:` do not split.
+  /// The patterns are the identifier, call, assignment, label, stack-frame and gutter patterns
+  /// of `ExplainFormat`.
+  @Test(
+    arguments: [
+      (#"^[\p{L}_$][\p{L}\p{N}_$]*$"#, "e\u{301}", "e\u{301}"),
+      (#"^[\p{L}_$][\p{L}\p{N}_$]*$"#, "FOO\u{301}", "FOO\u{301}"),
+      (#"^[\p{L}_$][\p{L}\p{N}_$]*$"#, "សួស្តី", "សួស្តី"),
+      (#"^\.?[\p{L}_$][\p{L}\p{N}_$]*\("#, "foo\u{301}(", "foo\u{301}("),
+      (#"^\.?[\p{L}_$][\p{L}\p{N}_$]*\("#, "foo(\u{301}", nil),
+      (#"^[\p{L}_$][\p{L}\p{N}_$]*\s*=\s*"#, "e\u{301}x = 1", "e\u{301}x = "),
+      (#"^(?:else|try|finally|default):$"#, "default:\r\n", nil),
+      (#"^[\w.$]+\([^)]*\)$"#, "foo()\r\n", nil),
+      (#"^(?:-\s+)?[\w-]+:\s*(?:[\w./-]+)?$"#, "else:\u{301}", nil),
+      (#"^\d{1,6}[ \t]+"#, "42\u{301} foo", "42\u{301} "),
+      (#"^\d{1,6}[ \t]+"#, "42 \u{301}foo", nil),
+    ] as [(String, String, String?)])
+  func searchMatchesWholeCharacters(_ pattern: String, _ input: String, _ expected: String?) {
+    #expect(TextRegex.firstRange(of: pattern, in: input).map { String(input[$0]) } == expected)
+  }
+
+  /// The same search inside `detect`: identifiers, assignments and numbers that carry a
+  /// combining mark are still code.
+  @Test(arguments: [
+    "foo\u{301}()\nbar\u{301}()", "x\u{301} = 1\ny\u{301} = 2", "42\u{301} foo()\n43\u{301} bar()",
+  ])
+  func detectMatchesWholeCharacters(_ input: String) {
+    let settings = ExplainSettings(targetLanguage: "en", nativeLanguage: "zh-Hans")
+    #expect(
+      ExplainFormat.detect(input, settings: settings)
+        == .code(CodeInput(text: input, kind: .source, hasProse: false)))
+  }
+
+  /// `NSRegularExpression` matches code points, so a match can end before a combining mark:
+  /// after a word, after a gutter's separator, or after a closing quote. Every platform turns
+  /// such a match into the same `String` range.
+  @Test(
+    arguments: [
+      // The word scan.
+      (
+        "e\u{301}()\nf\u{301}()",
+        ExplainFormat.code(
+          CodeInput(text: "e\u{301}()\nf\u{301}()", kind: .source, hasProse: false))
+      ),
+      // The gutter scan.
+      ("1 \u{301}foo()\n2 \u{301}bar()", .text),
+      // The comment and literal scan.
+      (
+        "let s = \"hello world\"\u{301}\nprint(s)",
+        .code(
+          CodeInput(
+            text: "let s = \"hello world\"\u{301}\nprint(s)", kind: .source, hasProse: true))
+      ),
+    ] as [(String, ExplainFormat)])
+  func matchEndingBeforeACombiningMark(_ input: String, _ expected: ExplainFormat) {
+    let settings = ExplainSettings(targetLanguage: "en", nativeLanguage: "zh-Hans")
+    #expect(ExplainFormat.detect(input, settings: settings) == expected)
+  }
+
+  /// Pasted CRLF text splits into rows at every "\n" on every platform, so gutters are removed
+  /// from each row and a fence around the whole selection is recognized.
+  @Test(
+    arguments: [
+      // The gutter scan.
+      (
+        "1 foo()\r\n2 bar()\r\n",
+        ExplainFormat.code(CodeInput(text: "foo()\r\nbar()\r\n", kind: .source, hasProse: false))
+      ),
+      // The fence: its body is judged without the fence.
+      (
+        "```swift\r\nlet x = 1\r\nprint(x)\r\n```",
+        .code(
+          CodeInput(
+            text: "```swift\r\nlet x = 1\r\nprint(x)\r\n```", kind: .source, hasProse: false))
+      ),
+      ("~~~\r\nx = 1\r\n~~~", .text),
+    ] as [(String, ExplainFormat)])
+  func crlfRowsSplitAtEveryLineFeed(_ input: String, _ expected: ExplainFormat) {
+    let settings = ExplainSettings(targetLanguage: "en", nativeLanguage: "zh-Hans")
+    #expect(ExplainFormat.detect(input, settings: settings) == expected)
+  }
 }

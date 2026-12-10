@@ -11,11 +11,13 @@
 # gitleaks applies the repo's .gitleaks.toml to untracked files, leaves a stash alone, sees a secret that only
 # a merge resolution added, is not blinded by the caller's git colour settings or by diff attributes, and
 # fails when it logs an error (a git warning is not one); every harness check is required and none sees a
-# hook's GIT_DIR/GIT_INDEX_FILE; `--staged` notices a harness file renamed out of the watched paths; a
-# component that changes the working tree, or HEAD moving while the gate runs (in a reftable checkout too,
-# where git can create one), fails the run and leaves no stamp; a failing component prints the lines that name
-# its failure even above the last 40, but not a passing test's `f(error:)` label or a log's `, error:`. Exit 0
-# when every case behaves as expected.
+# hook's GIT_DIR/GIT_INDEX_FILE; `--staged` notices a harness file renamed out of the watched paths; the
+# optional swift-package component is N/A without a package (calling no xcodebuild) and under --staged, runs
+# only the package steps beside an App project, fails without swift, builds and tests one job at a time only
+# off macOS, and is listed as optional and left out of the full run; a component that changes the working
+# tree, or HEAD moving while the gate runs (in a reftable checkout too, where git can create one), fails the
+# run and leaves no stamp; a failing component prints the lines that name its failure even above the last 40,
+# but not a passing test's `f(error:)` label or a log's `, error:`. Exit 0 when every case behaves as expected.
 
 set -u
 # shellcheck disable=SC2046  # the variable names are single words
@@ -96,7 +98,7 @@ EOF
 # fails if a hook's git variables reach it.
 CHECKS=(scripts/lib/check_harness.py scripts/lib/check_claude_mod.py scripts/lib/pr_refs.py scripts/lib/test_guard.py scripts/lib/test-git-hooks.sh
   scripts/lib/test-land.sh scripts/lib/test-cla-check.sh tools/ci-runner/test-controller.sh tools/ci-runner/test-macos-controller.sh scripts/lib/test-doctor.sh
-  scripts/lib/test_app_release.py
+  scripts/lib/test_app_release.py scripts/lib/test_cli_release.py
   .claude/skills/pl-next/scripts/test_select_next.py .claude/skills/pl-next/scripts/test-codex-worker.sh
   scripts/lib/check_pr_title.py scripts/lib/test-gate.sh)
 for f in "${CHECKS[@]}"; do
@@ -195,6 +197,72 @@ done
 GATE_ENV=("PATH=$TMP/appbin:$PATH" "APP_LINT_FAIL=1")
 git add App/Parlance/Probe.swift
 expect fail "--staged lints App Swift sources" 'swift +FAIL' --staged swift
+GATE_ENV=()
+reset_tree
+
+# The optional swift-package component runs the package steps alone (the Linux CI job, with no xcodebuild):
+# N/A without a package, never the App build, fail-closed without swift, serial jobs off macOS only.
+mkdir -p "$TMP/pkgbin" "$TMP/noswift"
+cat > "$TMP/pkgbin/swift" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$PKG_CALLS/swift"
+case " $* " in
+  *' dump-package '*)
+    printf '%s\n' '{"dependencies":[],"name":"Probe","targets":[{"dependencies":[],"exclude":[],"name":"ParlanceCore","resources":[],"settings":[],"type":"regular"}]}' ;;
+  ' test '*) echo '✔ Test run with 1 test in 1 suite passed after 0.001 seconds.' ;;
+esac
+exit 0
+EOF
+cat > "$TMP/pkgbin/xcodebuild" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$PKG_CALLS/xcodebuild"
+exit 0
+EOF
+cat > "$TMP/pkgbin/uname" <<'EOF'
+#!/bin/bash
+echo "${UNAME_S:-Darwin}"
+EOF
+chmod +x "$TMP/pkgbin/"*
+# Every tool the gate needs before its swift check, and no swift.
+for t in bash env git mkdir cat rm grep head tail tr wc sed date diff python3; do
+  ln -s "$(command -v "$t")" "$TMP/noswift/$t"
+done
+PKG_CALLS="$TMP/pkgcalls"
+calls() { cat "$PKG_CALLS/$1" 2>/dev/null; }  # calls <tool>: the argument lines a stand-in received
+lacks() { ! grep -q -- "$1" "$2"; }  # lacks <text> <file>
+check() {  # check <name> <condition...>: count a case that the condition decides
+  local name=$1
+  shift
+  cases=$((cases + 1))
+  "$@" || { failures=$((failures + 1)); echo "test-gate: FAIL $name"; }
+}
+rm -rf "$PKG_CALLS" && mkdir -p "$PKG_CALLS"
+mkdir -p App/Parlance.xcodeproj
+GATE_ENV=("PATH=$TMP/pkgbin:$PATH" "PKG_CALLS=$PKG_CALLS")
+expect pass "App-only swift-package is N/A" 'swift-package +N/A' swift-package
+check "App-only swift-package calls no xcodebuild" test -z "$(calls xcodebuild)"
+mkdir -p Sources/ParlanceCore Tests/ParlanceCoreTests
+cp "$ROOT/scripts/lib/check_swift_invariants.py" "$ROOT/scripts/lib/swift_test_summary.py" scripts/lib/
+printf '// swift-tools-version: 6.2\n' > Package.swift
+printf '{}\n' > .swift-format
+printf 'public let value = 1\n' > Sources/ParlanceCore/Probe.swift
+printf 'import Testing\n' > Tests/ParlanceCoreTests/ProbeTests.swift
+expect pass "swift-package with package and App runs the package steps" 'swift-package +PASS.*tests=1' swift-package
+check "swift-package with package and App calls no xcodebuild" test -z "$(calls xcodebuild)"
+check "swift-package builds and tests" grep -Eq '^build ' "$PKG_CALLS/swift"
+check "swift-package tests" grep -Eq '^test ' "$PKG_CALLS/swift"
+check "Darwin builds with default jobs" lacks --jobs "$PKG_CALLS/swift"
+rm -rf "$PKG_CALLS" && mkdir -p "$PKG_CALLS"
+GATE_ENV=("PATH=$TMP/pkgbin:$PATH" "PKG_CALLS=$PKG_CALLS" "UNAME_S=Linux")
+expect pass "swift-package on Linux" 'swift-package +PASS' swift-package
+check "Linux builds with one job" grep -Eq '^build .*--jobs 1( |$)' "$PKG_CALLS/swift"
+check "Linux tests with one job" grep -Eq '^test .*--jobs 1( |$)' "$PKG_CALLS/swift"
+GATE_ENV=("PATH=$TMP/noswift")
+expect fail "swift-package without swift fails" 'missing tool: swift' swift-package
+GATE_ENV=("PATH=$TMP/pkgbin:$PATH" "PKG_CALLS=$PKG_CALLS")
+expect pass "swift-package is listed as optional" 'swift-package +optional, not in the full run: active' --list
+git add Package.swift
+expect pass "--staged swift-package is N/A" 'swift-package +N/A' --staged swift-package
 GATE_ENV=()
 reset_tree
 
@@ -339,6 +407,7 @@ reset_tree
 # branch and back, which `git status` cannot show) fails the run, unstamped.
 expect pass "full run on a clean tree" 'stamp written'
 stamped || { failures=$((failures + 1)); echo "test-gate: FAIL full run on a clean tree: no stamp file"; }
+check "the full run leaves out the optional swift-package" lacks swift-package "$TMP/out.log"
 harness_stub() {  # harness_stub <command>: make a stand-in harness check run it, committed
   printf '#!/bin/bash\n%s\n' "$1" > scripts/lib/test-land.sh
   git commit -q -am "stand-in harness check: $1"

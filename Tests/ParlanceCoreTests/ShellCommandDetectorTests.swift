@@ -3,6 +3,11 @@ import Testing
 @testable import ParlanceCore
 
 struct ShellCommandDetectorTests {
+  @Test(arguments: ["ls -la 「a」", "ls -la 「a」\u{301}"])
+  func unquotedCJKCharactersAreNotCommands(_ input: String) {
+    #expect(!ShellCommandDetector.isCommand(input))
+  }
+
   @Test(arguments: [
     "open the \"Settings\" panel",
     "find out why `npm test` fails",

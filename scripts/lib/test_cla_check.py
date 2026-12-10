@@ -169,10 +169,10 @@ class CheckTests(unittest.TestCase):
                 self.run_fixture(f)
 
     def test_other_signature_changes(self):
-        for status in (b"A", b"M", b"D", b"T", b"R100"):
+        for status in (b"A", b"M", b"D", b"T", b"R100", b"R068", b"M084"):
             with self.subTest(status=status):
                 f = Fixture(); f.diff = status + b"\0" + sigpath(OTHER) + b"\0"
-                if status == b"R100":
+                if status[:1] == b"R":
                     f.diff += sigpath(USER) + b"\0"
                 self.run_fixture(f, "② account id 123 changed another signature")
                 f.submitter(OWNER)
@@ -344,7 +344,7 @@ class CheckTests(unittest.TestCase):
         for args in (diff, tree, ["git", "ls-tree", "-r", "-z", BASE]):
             f = Fixture(); f.override(args, rc=128)
             self.run_fixture(f, "failed (exit 128)")
-        for data in (b"R100\0old\0", b"M\0truncated", b"M\0\0", b"X\0path\0", b"R101\0old\0new\0"):
+        for data in (b"R100\0old\0", b"M\0truncated", b"M\0\0", b"X\0path\0", b"R101\0old\0new\0", b"R68\0old\0new\0", b"M84\0path\0"):
             f = Fixture(); f.override(diff, data)
             self.run_fixture(f, "malformed diff")
         for data in (b"100644 blob " + b"c" * 40 + b"\tfile", b"bad\0", b"100644 blob " + b"c" * 40 + b"\t\0"):

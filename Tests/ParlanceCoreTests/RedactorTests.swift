@@ -2,6 +2,10 @@ import Foundation
 import ParlanceCore
 import Testing
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 struct RedactorTests {
   private struct Fixture: Decodable {
     struct Span: Decodable {

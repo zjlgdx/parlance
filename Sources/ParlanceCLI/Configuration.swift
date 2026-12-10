@@ -174,6 +174,15 @@ struct CLIConfiguration: Decodable {
       }
       try cliFail(78, "\(path) \(rule). Check config.toml.", environment)
     }
+    #if canImport(FoundationNetworking)
+      // FoundationNetworking fails IPv6-literal URLs before connecting (NSURLErrorDomain -1000).
+      if url.host(percentEncoded: false)?.contains(":") == true {
+        try cliFail(
+          78,
+          "\(path) uses an IPv6 address, which pl cannot connect to on Linux. Use http://127.0.0.1:<port> or http://localhost:<port> for a local server, or a host name.",
+          environment)
+      }
+    #endif
     return url
   }
 
@@ -322,7 +331,10 @@ struct CLIConfiguration: Decodable {
       if !modelID && !command && !(extraBody && key == "prompt_cache_key") && forbidden(key) {
         try cliFail(
           78,
-          "credential-shaped field in config.toml table \(safeTableLabel(path)). Use environment variables, pl auth set or api_key_cmd.",
+          "credential-shaped field in config.toml table \(safeTableLabel(path)). "
+            + (environment.keychainAvailable
+              ? "Use environment variables, pl auth set or api_key_cmd."
+              : "Use environment variables or api_key_cmd."),
           environment)
       }
       let childPath = path + [key]

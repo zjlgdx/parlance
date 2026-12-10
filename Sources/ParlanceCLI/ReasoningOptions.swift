@@ -17,7 +17,8 @@ struct ReasoningOptions: ParsableArguments {
       try cliFail(64, "invalid --thinking. Use on or off.", environment)
     }
     if let value = firstTextTimeout {
-      guard let seconds = Int(value), (1...110).contains(seconds) else {
+      guard let seconds = Int(value), HTTPProvider.Limits.firstTextTimeoutRange.contains(seconds)
+      else {
         try cliFail(
           64, "invalid --first-text-timeout. Use an integer from 1 to 110 seconds.", environment)
       }
@@ -52,7 +53,9 @@ extension CLIConfiguration {
     if let value = (options?.firstTextTimeout).flatMap(Int.init).map(JSONValue.integer)
       ?? entry?.firstTextTimeout ?? firstTextTimeout
     {
-      guard case .integer(let seconds) = value, (1...110).contains(seconds) else {
+      guard case .integer(let seconds) = value,
+        HTTPProvider.Limits.firstTextTimeoutRange.contains(seconds)
+      else {
         try cliFail(
           78,
           "\(safeConfigValue(provider.model)) has invalid first_text_timeout; use an integer from 1 to 110 seconds. Check config.toml.",
@@ -64,4 +67,12 @@ extension CLIConfiguration {
       try cliFail(78, safeConfigValue(message), environment)
     }
   }
+}
+
+/// Short digests default to no thinking unless the user chose reasoning settings.
+func applyDigestReasoningDefault(to resolved: inout ResolvedProvider) {
+  guard !resolved.reasoning.isSet else { return }
+  var quick = resolved
+  quick.reasoning.thinking = .off
+  if quick.reasoningValidationError() == nil { resolved = quick }
 }

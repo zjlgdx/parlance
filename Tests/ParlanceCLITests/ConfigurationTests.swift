@@ -1,9 +1,12 @@
 import Foundation
 import ParlanceCore
 import Testing
-import os
 
 @testable import ParlanceCLI
+
+#if canImport(os)
+  import os
+#endif
 
 private final class ObservedKeychain: KeychainStoring {
   struct Calls: Sendable {
@@ -499,6 +502,24 @@ struct ConfigurationTests {
           termination: .exit(0), stdout: Data("  fake-test-key-success\r\n".utf8))) == 0)
     #expect(success.snapshot.resolved?.apiKey == "fake-test-key-success")
     #expect(!(success.snapshot.out + success.snapshot.err).contains("fake-test-key"))
+  }
+
+  @Test func ipv6BaseURLs() async {
+    let config =
+      "provider = 'compatible'\n[providers.compatible]\nbase_url = 'http://[::1]:8080/v1'\nmodel = 'test-model'"
+    let harness = ConfigurationHarness()
+    #if canImport(FoundationNetworking)
+      // FoundationNetworking cannot connect to an IPv6 literal, so pl stops at the config.
+      #expect(await harness.run(["config", "show"], config: config, variables: [:]) == 78)
+      #expect(
+        harness.snapshot.err
+          == "pl: providers.compatible.base_url uses an IPv6 address, which pl cannot connect to on Linux. Use http://127.0.0.1:<port> or http://localhost:<port> for a local server, or a host name.\n"
+      )
+      #expect(harness.snapshot.out.isEmpty)
+    #else
+      #expect(await harness.run(["config", "show"], config: config, variables: [:]) == 0)
+      #expect(harness.snapshot.out.contains("http://[::1]:8080"))
+    #endif
   }
 
   @Test func authSetRemoveAndCompatibleAccounts() async throws {

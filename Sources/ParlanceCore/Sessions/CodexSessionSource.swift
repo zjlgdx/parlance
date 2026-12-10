@@ -1,51 +1,64 @@
 import Foundation
 
-struct CodexSessionSource: SessionSource {
-  let environment: CLIEnvironment
+public struct CodexSessionSource: SessionSource {
+  let access: SessionFileAccess
 
-  func sessions(cwd: String) throws -> [SessionRef] {
-    let home = environment.variables["CODEX_HOME"] ?? environment.homeDirectory + "/.codex"
+  public init(access: SessionFileAccess) { self.access = access }
+
+  public func sessions(cwd: String) throws -> [SessionRef] {
+    return files().compactMap { metadata(path: $0, cwd: cwd).ref }
+  }
+
+  func files() -> [String] {
+    let home = access.variables["CODEX_HOME"] ?? access.homeDirectory + "/.codex"
     var directories = [home + "/sessions"]
     // The store has year/month/day directories; do not recurse into unrelated home files.
     for _ in 0..<3 {
-      directories = directories.flatMap { (try? environment.listSessionDirectory($0)) ?? [] }
+      directories = directories.flatMap { (try? access.listDirectory($0)) ?? [] }
     }
-    let files = directories.flatMap { (try? environment.listSessionDirectory($0)) ?? [] }
-    return files.compactMap { path in
+    let files = directories.flatMap { (try? access.listDirectory($0)) ?? [] }
+    return files.filter { path in
       guard URL(fileURLWithPath: path).lastPathComponent.hasPrefix("rollout-"),
         path.hasSuffix(".jsonl")
-      else { return nil }
-      var metadata: [String: Any]?
-      do {
-        try environment.readSessionLines(path) { data in
-          guard let record = SessionLines.object(data), record["type"] as? String == "session_meta"
-          else { return true }
-          metadata = record["payload"] as? [String: Any]
-          return false
-        }
-        // Subagent threads write their own rollouts with the parent's cwd.
-        guard let metadata, metadata["cwd"] as? String == cwd,
-          (metadata["source"] as? [String: Any])?["subagent"] == nil,
-          let id = metadata["id"] as? String
-        else { return nil }
-        return SessionRef(
-          id: id, started: SessionLines.date(metadata["timestamp"]),
-          modified: try environment.sessionModificationDate(path), path: path,
-          version: metadata["cli_version"] as? String ?? "unknown")
-      } catch { return nil }
+      else { return false }
+      return true
     }
   }
 
-  func turns(in session: SessionRef) throws -> [SessionTurn] {
+  func metadata(path: String, cwd: String? = nil, modified: Date? = nil) -> SessionMetadata {
+    var metadata: [String: Any]?
+    do {
+      try access.readLines(path) { data in
+        guard let record = SessionLines.object(data), record["type"] as? String == "session_meta"
+        else { return true }
+        metadata = record["payload"] as? [String: Any]
+        return false
+      }
+      // Subagent threads write their own rollouts with the parent's cwd.
+      guard let metadata else { return .unrecognized }
+      if (metadata["source"] as? [String: Any])?["subagent"] != nil { return .skipped }
+      guard let metadataCwd = metadata["cwd"] as? String,
+        let id = metadata["id"] as? String
+      else { return .unrecognized }
+      guard cwd == nil || metadataCwd == cwd else { return .skipped }
+      return .session(
+        SessionRef(
+          id: id, started: SessionLines.date(metadata["timestamp"]),
+          modified: try modified ?? access.modificationDate(path), path: path,
+          version: metadata["cli_version"] as? String ?? "unknown", cwd: metadataCwd))
+    } catch { return .unrecognized }
+  }
+
+  public func turns(in session: SessionRef) throws -> [SessionTurn] {
     var parser = CodexSessionParser()
-    try environment.readSessionLines(session.path) { data in
+    try access.readLines(session.path) { data in
       parser.feed(data)
       return true
     }
     return parser.turns
   }
 
-  func makeParser() -> any SessionParsing { CodexSessionParser() }
+  public func makeParser() -> any SessionParsing { CodexSessionParser() }
 }
 
 struct CodexSessionParser: SessionParsing {

@@ -1,5 +1,8 @@
 import Foundation
-import os
+
+#if canImport(os)
+  import os
+#endif
 
 public protocol LLMProvider: Sendable {
   func stream(_ request: LLMRequest, cancellation: LLMCancellation) -> AsyncThrowingStream<
@@ -36,9 +39,13 @@ public final class LLMCancellation: Sendable {
 public struct LLMRequest: Sendable, Equatable {
   public var messages: [LLMMessage]
   public var maxOutputTokens: Int?
-  public init(messages: [LLMMessage], maxOutputTokens: Int? = nil) {
+  /// Asks a provider with explicit prompt caching to cache this request's prompt. Only the claude
+  /// preset (Messages API) reads it; other providers send the same body either way (#540).
+  public var cachesPrompt: Bool
+  public init(messages: [LLMMessage], maxOutputTokens: Int? = nil, cachesPrompt: Bool = false) {
     self.messages = messages
     self.maxOutputTokens = maxOutputTokens
+    self.cachesPrompt = cachesPrompt
   }
 }
 public struct LLMMessage: Sendable, Equatable {

@@ -25,6 +25,18 @@ struct ProviderContractTests {
     #expect(request.value(forHTTPHeaderField: "Accept") == "text/event-stream")
     #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
   }
+  /// #545: URLSession's inactivity limit must never fail a silent first-text wait as transport
+  /// before the core's own timers fire, including the longest first-text limit.
+  @Test(arguments: ProviderPreset.all)
+  func transportInactivityOutlastsTheCoreTimers(preset: ProviderPreset) async throws {
+    let longest = Duration.seconds(HTTPProvider.Limits.firstTextTimeoutRange.upperBound)
+    let fixture = Fixture(preset, scripts: [successfulScript(preset)], firstTextTimeout: longest)
+    _ = try await bounded { await collect(fixture.stream()) }
+    let request = try #require(fixture.requests.first)
+    let total = TimeInterval(HTTPProvider.Limits.total.components.seconds)
+    #expect(request.timeoutInterval > total)
+    #expect(request.timeoutInterval > TimeInterval(longest.components.seconds))
+  }
   @Test(arguments: ProviderPreset.all)
   func mapping(preset: ProviderPreset) async throws {
     let code: KnownProviderCode? = preset.wire == .anthropicMessages ? nil : .modelNotFound

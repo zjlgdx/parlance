@@ -1,41 +1,71 @@
 import CoreFoundation
 import Foundation
-import os
+
+#if canImport(os)
+  import os
+#endif
 
 // pi migration rewrites v1/v2 files in place; if the inode stays the same and the file grows,
 // an existing watch reads from a stale offset. Restart watch after migration.
-struct PiSessionSource: SessionSource {
-  let environment: CLIEnvironment
+public struct PiSessionSource: SessionSource {
+  let access: SessionFileAccess
 
-  func sessions(cwd: String) throws -> [SessionRef] {
-    let agentDir =
-      environment.variables["PI_CODING_AGENT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
-      ?? environment.homeDirectory + "/.pi/agent"
+  public init(access: SessionFileAccess) { self.access = access }
+
+  public func sessions(cwd: String) throws -> [SessionRef] {
     let path = cwd.hasPrefix("/") || cwd.hasPrefix("\\") ? String(cwd.dropFirst()) : cwd
     let encoded = path.map { "/\\:".contains($0) ? "-" : String($0) }.joined()
-    // pi's --session-dir flag and settings.sessionDir are not supported here.
-    let sessionDir = environment.variables["PI_CODING_AGENT_SESSION_DIR"].flatMap {
-      $0.isEmpty ? nil : $0
-    }
-    var directory = sessionDir ?? agentDir + "/sessions/--" + encoded + "--"
-    if directory.hasPrefix("~") { directory = environment.homeDirectory + directory.dropFirst() }
-    return try environment.listSessionDirectory(directory).compactMap { path in
+    let directory = expanded(sessionDirectory ?? agentDirectory + "/sessions/--" + encoded + "--")
+    return try access.listDirectory(directory).compactMap { path in
       guard path.hasSuffix(".jsonl") else { return nil }
-      var header: [String: Any]?
-      do {
-        try environment.readSessionLines(path) { data in
-          header = SessionLines.object(data)
-          return false
-        }
-        guard let header, header["type"] as? String == "session",
-          header["cwd"] as? String == cwd, let id = header["id"] as? String
-        else { return nil }
-        let version = Self.version(header["version"]).map(String.init) ?? "unknown"
-        return SessionRef(
-          id: id, started: SessionLines.date(header["timestamp"]),
-          modified: try environment.sessionModificationDate(path), path: path, version: version)
-      } catch { return nil }
+      return metadata(path: path, cwd: cwd).ref
     }
+  }
+
+  var agentDirectory: String {
+    access.variables["PI_CODING_AGENT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+      ?? access.homeDirectory + "/.pi/agent"
+  }
+
+  // pi's --session-dir flag and settings.sessionDir are not supported here.
+  var sessionDirectory: String? {
+    access.variables["PI_CODING_AGENT_SESSION_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+  }
+
+  func expanded(_ directory: String) -> String {
+    directory.hasPrefix("~") ? access.homeDirectory + directory.dropFirst() : directory
+  }
+
+  func files() -> [String] {
+    let directories: [String]
+    if let sessionDirectory {
+      directories = [expanded(sessionDirectory)]
+    } else {
+      directories = (try? access.listDirectory(expanded(agentDirectory + "/sessions"))) ?? []
+    }
+    return directories.flatMap { (try? access.listDirectory($0)) ?? [] }
+      .filter { $0.hasSuffix(".jsonl") }
+  }
+
+  func metadata(path: String, cwd: String? = nil, modified: Date? = nil) -> SessionMetadata {
+    var header: [String: Any]?
+    do {
+      try access.readLines(path) { data in
+        header = SessionLines.object(data)
+        return false
+      }
+      guard let header, header["type"] as? String == "session",
+        let metadataCwd = header["cwd"] as? String,
+        let id = header["id"] as? String
+      else { return .unrecognized }
+      guard cwd == nil || metadataCwd == cwd else { return .skipped }
+      let version = Self.version(header["version"]).map(String.init) ?? "unknown"
+      return .session(
+        SessionRef(
+          id: id, started: SessionLines.date(header["timestamp"]),
+          modified: try modified ?? access.modificationDate(path), path: path, version: version,
+          cwd: metadataCwd))
+    } catch { return .unrecognized }
   }
 
   static func version(_ value: Any?) -> Int? {
@@ -47,16 +77,16 @@ struct PiSessionSource: SessionSource {
     return (value as? String).flatMap(Int.init)
   }
 
-  func turns(in session: SessionRef) throws -> [SessionTurn] {
+  public func turns(in session: SessionRef) throws -> [SessionTurn] {
     var parser = PiSessionParser()
-    try environment.readSessionLines(session.path) { data in
+    try access.readLines(session.path) { data in
       parser.feed(data)
       return true
     }
     return parser.turns
   }
 
-  func makeParser() -> any SessionParsing { PiSessionParser() }
+  public func makeParser() -> any SessionParsing { PiSessionParser() }
 }
 
 struct PiSessionParser: SessionParsing {
@@ -100,7 +130,7 @@ struct PiSessionParser: SessionParsing {
     var edited: Set<String> = []
     for entry in entries.values {
       if case .edit(let target, .content(let blocks)) = entry.kind,
-        !SessionInput.visible(blocks.joined()).isEmpty
+        !SessionTranscript.visible(blocks.joined()).isEmpty
       {
         edited.insert(target)
       }
@@ -108,7 +138,7 @@ struct PiSessionParser: SessionParsing {
     return Set(
       entries.values.compactMap { entry in
         guard case .assistant(let blocks, let stop) = entry.kind, stop == "stop",
-          !SessionInput.visible(blocks.joined()).isEmpty || edited.contains(entry.id)
+          !SessionTranscript.visible(blocks.joined()).isEmpty || edited.contains(entry.id)
         else { return nil }
         return entry.id
       })
@@ -209,7 +239,7 @@ struct PiSessionParser: SessionParsing {
         }
         guard !turns.isEmpty else { continue }
         let reply = blocks.joined()
-        let complete = stop == "stop" && !SessionInput.visible(reply).isEmpty
+        let complete = stop == "stop" && !SessionTranscript.visible(reply).isEmpty
         let last = turns.count - 1
         turns[last].reply = complete ? reply : nil
         turns[last].complete = complete

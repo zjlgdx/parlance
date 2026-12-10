@@ -1,5 +1,8 @@
 import Foundation
-import os
+
+#if canImport(os)
+  import os
+#endif
 
 /// Holds the matching prefix of a session translation until it can be distinguished from a copy.
 struct TranslationCopyCheck: Sendable {

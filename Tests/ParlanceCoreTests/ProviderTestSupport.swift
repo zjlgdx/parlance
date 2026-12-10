@@ -1,8 +1,15 @@
 import Foundation
 import Testing
-import os
 
 @testable import ParlanceCore
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+#if canImport(os)
+  import os
+#endif
 
 struct TestDeadline: Error {}
 // The default is generous for slow shared CI machines; a passing operation returns as soon as it ends.
@@ -138,13 +145,19 @@ final class Harness: Sendable {
     self.clock = clock
   }
 }
-// URLProtocol inherits unchecked concurrency; mutable task storage is protected by a lock.
-final class StubProtocol: URLProtocol, @unchecked Sendable {
+final class StubProtocol: URLProtocol {
   static let registry = OSAllocatedUnfairLock(initialState: [String: Harness]())
   private let running = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
+    // The @Sendable closures here capture copies rather than `self`; see the conformance below.
+    let request = request
+    #if canImport(FoundationNetworking)
+      nonisolated(unsafe) let stub = self
+    #else
+      let stub = self
+    #endif
     guard let harness = Self.registry.withLock({ $0[request.url!.host!] }) else {
       client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
       return
@@ -154,11 +167,11 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
       return state.requests.count - 1
     }
     running.withLock { running in
-      running = Task { @Sendable [self, harness, index] in
-        self.client?.urlProtocol(
-          self,
+      running = Task { @Sendable [harness, index] in
+        stub.client?.urlProtocol(
+          stub,
           didReceive: HTTPURLResponse(
-            url: self.request.url!, statusCode: harness.status, httpVersion: "HTTP/1.1",
+            url: request.url!, statusCode: harness.status, httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "text/event-stream"].merging(
               harness.headers, uniquingKeysWith: { _, new in new }))!,
           cacheStoragePolicy: .notAllowed)
@@ -166,24 +179,24 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         for step in harness.scripts[min(index, harness.scripts.count - 1)] {
           if Task.isCancelled { return }
           switch step {
-          case .data(let bytes): self.client?.urlProtocol(self, didLoad: bytes)
+          case .data(let bytes): stub.client?.urlProtocol(stub, didLoad: bytes)
           case .end:
-            self.client?.urlProtocolDidFinishLoading(self)
+            stub.client?.urlProtocolDidFinishLoading(stub)
             return
           case .fail:
-            self.client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            stub.client?.urlProtocol(stub, didFailWithError: URLError(.networkConnectionLost))
             return
           case .hang: return
           case .delay(let duration):
             do { try await harness.clock.sleep(for: duration) } catch { return }
           case .signal(let callback): callback()
           case .redirect(let url):
-            self.client?.urlProtocol(
-              self,
+            stub.client?.urlProtocol(
+              stub,
               wasRedirectedTo: URLRequest(
-                url: URL(string: url.relativeString, relativeTo: self.request.url)!.absoluteURL),
+                url: URL(string: url.relativeString, relativeTo: request.url)!.absoluteURL),
               redirectResponse: HTTPURLResponse(
-                url: self.request.url!, statusCode: harness.status, httpVersion: "HTTP/1.1",
+                url: request.url!, statusCode: harness.status, httpVersion: "HTTP/1.1",
                 headerFields: ["Location": url.absoluteString])!)
             return
           }
@@ -192,6 +205,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     }
   }
   override func stopLoading() {
+    let request = request
     running.withLock {
       $0?.cancel()
       $0 = nil
@@ -205,6 +219,11 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     }
   }
 }
+// swift-corelibs-foundation makes URLProtocol's Sendable conformance unavailable. Elsewhere
+// URLProtocol inherits unchecked concurrency; mutable task storage is protected by a lock.
+#if !canImport(FoundationNetworking)
+  extension StubProtocol: @unchecked Sendable {}
+#endif
 final class Fixture: Sendable {
   let harness: Harness
   let session: URLSession

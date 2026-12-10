@@ -143,18 +143,18 @@ public enum ShellCommandDetector {
   }
 
   private static func isEvidence(_ token: String) -> Bool {
-    let option = token.range(of: "^(-[A-Za-z0-9]|--[A-Za-z])", options: .regularExpression) != nil
+    let option = TextRegex.firstRange(of: "^(-[A-Za-z0-9]|--[A-Za-z])", in: token) != nil
     let redirection =
       [">", "<", "2>", "&>"].contains { token.hasPrefix($0) }
       || token.contains(">&")
-    let variable = token.range(of: "\\$[({A-Za-z_]", options: .regularExpression) != nil
+    let variable = TextRegex.firstRange(of: "\\$[({A-Za-z_]", in: token) != nil
     return option || redirection || variable || token.contains("`")
   }
 
   private static func isAssignment(_ word: String) -> Bool {
     guard let equal = word.firstIndex(of: "=") else { return false }
     let name = word[..<equal]
-    return name.range(of: "^[A-Za-z_][A-Za-z0-9_]*$", options: .regularExpression) != nil
+    return TextRegex.firstRange(of: "^[A-Za-z_][A-Za-z0-9_]*$", in: String(name)) != nil
   }
 
   private struct Scan {
@@ -190,9 +190,8 @@ public enum ShellCommandDetector {
         index += 1
       }
       if quote == nil,
-        String(character).range(
-          of: "[\\p{Han}\\p{Hiragana}\\p{Katakana}\\p{Hangul}]",
-          options: .regularExpression) != nil
+        TextRegex.firstRange(
+          of: "[\\p{Han}\\p{Hiragana}\\p{Katakana}\\p{Hangul}]", in: String(character)) != nil
       {
         result.unquotedCJK = true
       }

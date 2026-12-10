@@ -552,4 +552,177 @@ extension ExplainDocumentTests {
     try await bounded { _ = await consumer.result }
     #expect(token.isCancelled)
   }
+
+  /// Recorded Haiku 5.5 follow-up on the zh-303 ticket (#525 spike, third question): the answer
+  /// came back in the first reading's tag format instead of plain text (#541).
+  static let taggedFollowUp = """
+    <gist>如果只有五分钟，先读票面的「Acceptance criteria」一节。</gist>
+    <decisions>
+    <decision>优先读「Acceptance criteria」，因为它规定了验收标准和放行条件，决定这张票算不算完成。</decision>
+    <decision>如果还有时间，再看「Notes」，那里标明本票属于 C 层，触及 Redactor 调用点与输出资格。</decision>
+    </decisions>
+    <parts>
+    <part><heading>Acceptance criteria</heading><plain>这一节说明离线测试要覆盖哪三项、线上 eval 的结论记在哪里。</plain></part>
+    <part><heading>Notes</heading><plain>这一节只有一段，说明属于 C 层改动。</plain></part>
+    </parts>
+    <terms>
+    <term><word>C 层</word><meaning>票面没有定义该分层。</meaning><here>本票标注为 C 层，表示它触及 Redactor 调用点与输出资格。</here></term>
+    </terms>
+    """
+
+  @Test func taggedDocumentFollowUpIsShownAsMarkdown() async throws {
+    let subject = PreparedSubject(subject: ExplainSubject(input: "document", inputRedaction: .keep))
+    let conversation = ExplainConversation(subject: subject, quickResult: documentReply)
+    let markdown = """
+      如果只有五分钟，先读票面的「Acceptance criteria」一节。
+
+      - 优先读「Acceptance criteria」，因为它规定了验收标准和放行条件，决定这张票算不算完成。
+      - 如果还有时间，再看「Notes」，那里标明本票属于 C 层，触及 Redactor 调用点与输出资格。
+
+      ### Acceptance criteria
+
+      这一节说明离线测试要覆盖哪三项、线上 eval 的结论记在哪里。
+
+      ### Notes
+
+      这一节只有一段，说明属于 C 层改动。
+
+      - **C 层** — 票面没有定义该分层。本票标注为 C 层，表示它触及 Redactor 调用点与输出资格。
+      """
+    for (mode, expected) in [(ExplainMode.document, markdown), (.quick, Self.taggedFollowUp)] {
+      let provider = MockProvider(scripts: [
+        [.event(.text(Self.taggedFollowUp)), .event(.finished(.stop))]
+      ])
+      let answer = try await bounded {
+        for try await update in ExplainRunner.followUp(
+          question: "只有五分钟先读哪里？", conversation: conversation,
+          settings: ExplainSettings(nativeLanguage: "zh-Hans"), mode: mode, provider: provider,
+          cancellation: LLMCancellation())
+        {
+          if case .completed(let answer) = update { return answer }
+        }
+        throw TestDeadline()
+      }
+      #expect(answer.text == expected, "\(mode)")
+      #expect(answer.eligibility == .eligible)
+    }
+  }
+
+  @Test func followUpDisplayTextWhileStreamingAndForPlainAnswers() {
+    func shown(
+      _ raw: String, _ mode: ExplainMode = .document, document: String = "doc",
+      streaming: Bool = true
+    ) -> String {
+      ExplainAnswer.displayText(raw, mode: mode, document: document, streaming: streaming)
+    }
+    // While streaming, a prefix of the opening tag and a tag still being written show nothing yet.
+    #expect(shown("") == "")
+    #expect(shown("\n<gi") == "")
+    #expect(shown("<gist>先读") == "先读")
+    #expect(shown("<gist>先读。</gist>\n<decisions>\n<decision>理由") == "先读。\n\n- 理由")
+    #expect(shown("<gist>a</gist><parts><part><heading>H</heading>") == "a\n\n### H")
+    #expect(shown("<gist>a</gist>\n<deci") == "a")
+    // A completed answer keeps everything: the same text is not a prefix any more.
+    #expect(shown("<gi", streaming: false) == "<gi")
+    #expect(shown("<gist>The operator is <", streaming: false) == "The operator is <")
+    // Text outside or between the tags, and tags of other names, stay as written.
+    #expect(
+      shown("<gist>Restart the service.</gist>Only after saving your work.", streaming: false)
+        == "Restart the service.\n\nOnly after saving your work.")
+    #expect(
+      shown("<gist>a</gist>\n<decisions>- b\n- c</decisions>\n<answer>d</answer>", streaming: false)
+        == "a\n\n- b\n- c\n\n<answer>d</answer>")
+    // The opener as the parser tolerates it (#439).
+    #expect(shown("<gist >a</gist>", streaming: false) == "a")
+    #expect(shown("<gist\">a</gist>", streaming: false) == "a")
+    // Plain answers, a tag later in the text, and the other modes are unchanged.
+    for raw in ["Plain answer.", "See `<gist>` in the reply.", "<b>bold</b>"] {
+      #expect(shown(raw) == raw)
+      #expect(shown(raw, streaming: false) == raw)
+    }
+    #expect(shown("<gist>x</gist>", .quick) == "<gist>x</gist>")
+    #expect(shown("<gist>x</gist>", .digest) == "<gist>x</gist>")
+    // Entities are decoded like the first reading's fields: only when the document holds none.
+    #expect(shown("<gist>a &lt;b&gt;</gist>") == "a <b>")
+    #expect(shown("<gist>a &lt;b&gt;</gist>", document: "x &lt; y") == "a &lt;b&gt;")
+    // Terms: an English meaning and its note are joined with a space; empty or missing fields leave
+    // no stray spaces or dash.
+    #expect(
+      shown(
+        "<gist>g</gist><terms><term><word>w</word><meaning>m.</meaning><here>h</here></term>"
+          + "<term><word>v</word></term>"
+          + "<term><word>x</word><ipa></ipa><meaning>m</meaning></term>"
+          + "<term><word>y</word><ipa>/i/</ipa><meaning></meaning><here>h</here></term></terms>",
+        streaming: false)
+        == "g\n\n- **w** — m. h\n- **v**\n- **x** — m\n- **y** /i/ — h")
+    #expect(
+      shown(
+        "<gist>g</gist><terms><term><word>z</word><meaning></meaning></term></terms>",
+        streaming: false)
+        == "g\n\n- **z**")
+    // The model's own text keeps its whitespace and punctuation: indentation after a blank line in
+    // a code block, a full stop followed by a space, a dash at the end of a decision.
+    let code = "```\ndef f():\n    x = 1\n\n    return x\n```"
+    #expect(
+      shown(
+        "<gist>a</gist><parts><part><heading>H</heading><plain>Run:\n\n\(code)</plain></part></parts>",
+        streaming: false) == "a\n\n### H\n\nRun:\n\n\(code)")
+    #expect(
+      shown(
+        "<gist>完成。 Next</gist><decisions><decision>Use A — </decision></decisions>",
+        streaming: false)
+        == "完成。 Next\n\n- Use A —")
+    // Pretty-printed document tags.
+    #expect(
+      shown(
+        "<gist>\n  a\n</gist>\n<decisions>\n  <decision>\n    b\n  </decision>\n</decisions>\n"
+          + "<parts>\n  <part>\n    <heading>\n H\n</heading>\n    <plain> p </plain>\n  </part>\n</parts>\n"
+          + "<terms><term><word> w </word><meaning> m </meaning></term></terms>",
+        streaming: false) == "a\n\n- b\n\n### H\n\np\n\n- **w** — m")
+    // Tag names match case-sensitively, as in the parser, so code such as `List<Part>` stays.
+    #expect(
+      shown("<gist>Use `List<Part>` or <Decision>.</gist>", streaming: false)
+        == "Use `List<Part>` or <Decision>.")
+    // Empty fields leave no bare marks, so an answer of empty tags stays empty (an empty response).
+    #expect(
+      shown(
+        "<gist></gist><decisions><decision></decision></decisions><parts><part><heading></heading>"
+          + "<plain></plain></part></parts><terms><term><word></word></term></terms>",
+        streaming: false) == "")
+    #expect(
+      shown(
+        "<gist>a</gist><parts><part><heading></heading><plain>p</plain></part></parts>",
+        streaming: false)
+        == "a\n\np")
+    // A term missing its `</term>` (#463) does not swallow the next term.
+    #expect(
+      shown(
+        "<gist>g</gist><terms><term><word>a</word><meaning>m</meaning>"
+          + "<term><word>b</word><meaning>n</meaning></term></terms>",
+        streaming: false) == "g\n\n- **a** m\n- **b** — n")
+  }
+
+  @Test func documentFollowUpDecodesAgainstTheSentDocument() async throws {
+    // The kept subject holds entity text only inside a secret that `forDocument()` redacts; the sent
+    // document has none, so the answer's entities are decoded.
+    let subject = PreparedSubject(
+      subject: ExplainSubject(input: "token KEY=FAKE-a&amp;b end", inputRedaction: .keep))
+    #expect(subject.input.contains("&amp;"))
+    #expect(!subject.forDocument().input.contains("&amp;"))
+    let conversation = ExplainConversation(subject: subject, quickResult: documentReply)
+    let provider = MockProvider(scripts: [
+      [.event(.text("<gist>a &lt;b&gt;</gist>")), .event(.finished(.stop))]
+    ])
+    let answer = try await bounded {
+      for try await update in ExplainRunner.followUp(
+        question: "q", conversation: conversation, settings: ExplainSettings(), mode: .document,
+        provider: provider, cancellation: LLMCancellation())
+      {
+        if case .completed(let answer) = update { return answer }
+      }
+      throw TestDeadline()
+    }
+    #expect(answer.text == "a <b>")
+  }
+
 }

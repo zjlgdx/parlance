@@ -1,7 +1,10 @@
 import ArgumentParser
 import Foundation
 import ParlanceCore
-import os
+
+#if canImport(os)
+  import os
+#endif
 
 /// The event loop owns parsing and the queue; only the active explanation runs concurrently.
 struct SessionWatcher {
@@ -224,16 +227,9 @@ struct SessionWatcher {
               "\n" + ExplainOutput.separator(header, columns: outputEnvironment.watchColumns) + "\n"
             )
           }
-          var output = ExplainOutput(
+          let output = ExplainOutput(
             environment: outputEnvironment, json: false, noColor: noColor,
             mode: full ? .quick : .digest)
-          // Models do not reliably leave the gist of a native-language reply empty; where the
-          // two languages are written differently, the reply's own letters decide. A reply in a
-          // third language keeps its gist even where it shares letters with the native one
-          // (Han in Japanese for a reader of Chinese).
-          output.digestTermsOnly = LanguageScripts.isWrittenOnly(
-            turns[position].reply ?? "", in: settings.nativeLanguage,
-            ratherThan: settings.targetLanguage)
           var execution = ExplainExecution(
             output: output, interrupts: interrupts, showSent: showSent, reporter: reporter,
             completesCommand: false,
