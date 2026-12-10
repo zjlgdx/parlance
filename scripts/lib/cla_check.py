@@ -57,11 +57,12 @@ def blob(entries, path):
 
 def changed_paths(base, head):
     parts = records(run("git", "diff", "--name-status", "-M", "-z", base, head), "diff")
+    # Rename, copy and rewrite (-B) scores are always three digits (R068, M084).
     paths, i = [], 0
     while i < len(parts):
         status = parts[i]
         i += 1
-        if not re.fullmatch(rb"[ADMT]|[RC](?:100|[0-9]{1,2})|M(?:100|[0-9]{1,2})", status):
+        if not re.fullmatch(rb"[ADMT]|[RCM](?:100|0[0-9]{2})", status):
             raise CheckError(f"malformed diff status: {status!r}")
         count = 2 if status[:1] in (b"R", b"C") else 1
         if i + count > len(parts) or any(not path_ok(p) for p in parts[i:i + count]):
