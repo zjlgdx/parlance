@@ -41,7 +41,7 @@ Homebrew 安装的是预编译的通用二进制（Apple 芯片与 Intel 都能�
 - **macOS 14 或更高版本**
 - **Command Line Tools**：Homebrew 的安装脚本会顺带装好，不需要 Xcode。
 
-不用 Homebrew 时，用 `curl` 从 [Release 页面](https://github.com/zjlgdx/parlance/releases/latest) 下载二进制，核对后放进 `PATH`（把 `VERSION` 换成版本号，例如 `0.7.0`）：
+不用 Homebrew 时，用 `curl` 从 [Release 页面](https://github.com/zjlgdx/parlance/releases/latest) 下载二进制，核对后放进 `PATH`（把 `VERSION` 换成版本号，例如 `0.7.1`）：
 
 ```bash
 curl -fLO https://github.com/zjlgdx/parlance/releases/download/vVERSION/pl-VERSION-macos-universal.tar.gz &&
@@ -110,7 +110,7 @@ printf '%s\n' 'please split this function' | pl fix - --json  # 从 stdin 读，
 ```
 
 - `--tone agent`（默认）写成给 coding agent 的简洁、祈使式的指令；`--tone casual` 写成日常说法。
-- `--mode polish`（默认）改写输入；`--mode correct` 对已经是目标语言的文本只纠正拼写、语法和用词错误（其他输入照常翻译）。在我们的评测里，这个模式只有 `gemini-3.8-flash` 达到了评分标准。
+- `--mode polish`（默认）改写输入；`--mode correct` 对已经是目标语言的文本只纠正拼写、语法和用词错误（其他输入照常翻译）。在我们的评测里，没有模型能稳定达到这个模式的评分标准，它有时会漏改错误或改写原句。
 - `--formality formal|informal`（或 `config.toml` 顶层的 `formality`，默认 `formal`）只在 `--tone casual` 下、目标语言在语法上区分正式与非正式（如德语、法语、西班牙语、日语、韩语）、且输入不是目标语言时生效。
 
 ### 用 `pl explain` 解释

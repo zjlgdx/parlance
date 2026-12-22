@@ -43,7 +43,8 @@ struct ProviderEdgeCaseTests {
       } else {
         #expect(body["thinking"] == nil)
         #expect(body["reasoning_effort"] == nil)
-        #expect(body["max_tokens"] == (preset.wire == .anthropicMessages ? .integer(12) : nil))
+        #expect(
+          body["max_tokens"] == (preset.wire == .anthropicMessages ? .integer(12 + 12288) : nil))
         #expect(body["max_completion_tokens"] == nil)
       }
       let role = preset.modelProfiles[model]?.systemRole.rawValue ?? "system"

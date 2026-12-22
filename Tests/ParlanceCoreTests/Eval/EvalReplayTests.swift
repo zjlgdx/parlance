@@ -148,7 +148,7 @@ struct EvalReplayTests {
   @Test func recordingRoundTripsAllEventsAndErrors() throws {
     let errors: [LLMError] =
       [
-        .auth(status: nil), .auth(status: 401), .quota(status: 402),
+        .auth(status: nil), .auth(status: 401), .missingKey, .quota(status: 402),
         .invalidRequest(status: 400, providerCode: nil),
         .rateLimit(retryAfter: nil), .rateLimit(retryAfter: .milliseconds(125)),
         .server(status: 503), .transport, .timeout(.firstToken), .timeout(.idle), .timeout(.total),
@@ -284,7 +284,7 @@ struct EvalReplayTests {
   @Test func modelOverrideRunsOnlyThePresetsThatListIt() {
     let environment = [
       "PARLANCE_LIVE_EVAL": "1", "DEEPSEEK_API_KEY": "fake-eval-key",
-      "ANTHROPIC_API_KEY": "fake-eval-key", "PARLANCE_EVAL_MODEL": "claude-sonnet-5-5",
+      "ANTHROPIC_API_KEY": "fake-eval-key", "PARLANCE_EVAL_MODEL": "claude-sonnet-5-6",
     ]
     #expect(LiveEvalTests.enabledPresets(environment).map(\.id) == ["claude"])
     var unknown = environment

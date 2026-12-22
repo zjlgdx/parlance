@@ -151,7 +151,7 @@ public struct ProviderPreset: Sendable, Equatable {
   public static let gemini = ProviderPreset(
     id: "gemini", baseURL: URL(string: "https://generativelanguage.googleapis.com/v1beta/openai/"),
     apiKeyEnvironmentVariable: "GEMINI_API_KEY", requiresKey: true,
-    defaultModel: "gemini-3.5-flash-lite", alternateModels: ["gemini-3.8-flash"],
+    defaultModel: "gemini-3.5-flash-lite", alternateModels: ["gemini-helium"],
     ignoredDeltaFields: ["reasoning_content"], requestsStreamUsage: true,
     modelProfiles: [
       "gemini-3.5-flash-lite": ModelProfile(
@@ -159,6 +159,12 @@ public struct ProviderPreset: Sendable, Equatable {
         reasoning: ReasoningProfile(
           efforts: [.minimal, .low, .medium, .high], onEffort: .minimal,
           recommendedEffort: "minimal")),
+      "gemini-helium": ModelProfile(
+        thinkingBody: ["reasoning_effort": .string("low")], maxOutputField: .maxTokens,
+        reasoning: ReasoningProfile(
+          efforts: [.minimal, .low, .medium, .high, .xhigh], onEffort: .low,
+          recommendedEffort: "low")),
+      // No longer offered (#593); kept for users who already chose it.
       "gemini-3.8-flash": ModelProfile(
         thinkingBody: ["reasoning_effort": .string("low")], maxOutputField: .maxTokens,
         reasoning: ReasoningProfile(
@@ -167,7 +173,7 @@ public struct ProviderPreset: Sendable, Equatable {
   public static let openai = ProviderPreset(
     id: "openai", baseURL: URL(string: "https://api.openai.com/v1"),
     apiKeyEnvironmentVariable: "OPENAI_API_KEY", requiresKey: true, defaultModel: "gpt-6-luna",
-    alternateModels: ["gpt-6.1-sol"], ignoredDeltaFields: ["reasoning_content"],
+    alternateModels: ["gpt-6.2-sol"], ignoredDeltaFields: ["reasoning_content"],
     requestsStreamUsage: true,
     modelProfiles: [
       "gpt-6-luna": ModelProfile(
@@ -177,6 +183,13 @@ public struct ProviderPreset: Sendable, Equatable {
           efforts: [.low, .medium, .high, .xhigh, .max], onEffort: .medium,
           offBody: ["reasoning_effort": .string("none")], recommendedEffort: "none",
           recommendedThinking: .off)),
+      "gpt-6.2-sol": ModelProfile(
+        thinkingBody: ["reasoning_effort": .string("medium")],
+        maxOutputField: .maxCompletionTokens, systemRole: .developer,
+        reasoning: ReasoningProfile(
+          efforts: [.low, .medium, .high, .xhigh, .max], onEffort: .medium,
+          recommendedEffort: "medium")),
+      // No longer offered (#593); kept for users who already chose it.
       "gpt-6.1-sol": ModelProfile(
         thinkingBody: ["reasoning_effort": .string("low")], maxOutputField: .maxCompletionTokens,
         systemRole: .developer,
@@ -186,7 +199,7 @@ public struct ProviderPreset: Sendable, Equatable {
   public static let claude = ProviderPreset(
     id: "claude", wire: .anthropicMessages, baseURL: URL(string: "https://api.anthropic.com/v1"),
     apiKeyEnvironmentVariable: "ANTHROPIC_API_KEY", requiresKey: true,
-    defaultModel: "claude-haiku-5-5", alternateModels: ["claude-sonnet-5-5"],
+    defaultModel: "claude-haiku-5-5", alternateModels: ["claude-sonnet-5-6"],
     ignoredDeltaFields: ["thinking_delta", "signature_delta"], requestsStreamUsage: false,
     modelProfiles: [
       "claude-haiku-5-5": ModelProfile(
@@ -196,6 +209,15 @@ public struct ProviderPreset: Sendable, Equatable {
           efforts: [.low, .medium, .high, .xhigh, .max], onEffort: .medium,
           offBody: ["thinking": .object(["type": .string("disabled")])],
           offEfforts: [.low, .medium, .high], mapping: .anthropic, recommendedEffort: "medium")),
+      // #588: thinking cannot be turned off; `disabled` and `between_tools` both answer 400. At
+      // `low` the best version changed the meaning more often (docs/notes/2026-12-22-sonnet-5-6-eval.md).
+      "claude-sonnet-5-6": ModelProfile(
+        thinkingBody: ["output_config": .object(["effort": .string("medium")])],
+        maxOutputField: .maxTokens, thinkingHeadroom: 12288,
+        reasoning: ReasoningProfile(
+          efforts: [.low, .medium, .high, .xhigh, .max], onEffort: .medium, mapping: .anthropic,
+          recommendedEffort: "medium")),
+      // No longer offered, kept for users who chose it.
       "claude-sonnet-5-5": ModelProfile(
         thinkingBody: [
           "thinking": .object(["type": .string("between_tools")]),

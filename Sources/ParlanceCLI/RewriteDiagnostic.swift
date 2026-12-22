@@ -52,6 +52,10 @@ struct RewriteDiagnostic {
       diagnostic.httpStatus = status
       diagnostic.message = "authentication failed."
       diagnostic.nextStep = "Check the provider API key."
+    case .missingKey:
+      diagnostic.exitCode = 3
+      diagnostic.message = "no API key is stored."
+      diagnostic.nextStep = "Add one with `pl auth set`."
     case .transport:
       diagnostic.exitCode = 4
       diagnostic.message = "a transport error interrupted the request."

@@ -726,16 +726,25 @@ private let cliReasoningCases: [CLIReasoningCase] = [
     provider: "gemini", model: "gemini-3.5-flash-lite",
     efforts: ["minimal", "low", "medium", "high"], off: false),
   .init(
+    provider: "gemini", model: "gemini-helium",
+    efforts: ["minimal", "low", "medium", "high", "xhigh"], off: false),
+  .init(
     provider: "gemini", model: "gemini-3.8-flash", efforts: ["low", "medium", "high"], off: false),
   .init(
     provider: "openai", model: "gpt-6-luna", efforts: ["low", "medium", "high", "xhigh", "max"],
     off: true),
+  .init(
+    provider: "openai", model: "gpt-6.2-sol", efforts: ["low", "medium", "high", "xhigh", "max"],
+    off: false),
   .init(
     provider: "openai", model: "gpt-6.1-sol", efforts: ["low", "medium", "high", "xhigh", "max"],
     off: false),
   .init(
     provider: "claude", model: "claude-haiku-5-5",
     efforts: ["low", "medium", "high", "xhigh", "max"], off: true),
+  .init(
+    provider: "claude", model: "claude-sonnet-5-6",
+    efforts: ["low", "medium", "high", "xhigh", "max"], off: false),
   .init(
     provider: "claude", model: "claude-sonnet-5-5",
     efforts: ["low", "medium", "high", "xhigh", "max"], off: true),

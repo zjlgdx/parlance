@@ -54,6 +54,8 @@ struct ModelProfileTests {
           ["model", "messages", "stream"]
             + (preset.wire == .anthropicMessages ? ["system", "max_tokens"] : [])
             + (preset.requestsStreamUsage ? ["stream_options"] : [])))
+    #expect(
+      body["max_tokens"] == (preset.wire == .anthropicMessages ? .integer(12 + 12288) : nil))
     #expect(String(data: try JSONEncoder().encode(JSONValue.integer(12)), encoding: .utf8) == "12")
   }
   @Test func overrides() throws {
@@ -91,11 +93,18 @@ extension ModelProfileTests {
     #expect(ProviderPreset.claude.apiKeyEnvironmentVariable == "ANTHROPIC_API_KEY")
     #expect(ProviderPreset.claude.requiresKey)
     #expect(ProviderPreset.claude.defaultModel == "claude-haiku-5-5")
-    #expect(ProviderPreset.claude.alternateModels == ["claude-sonnet-5-5"])
+    #expect(ProviderPreset.claude.alternateModels == ["claude-sonnet-5-6"])
+    #expect(ProviderPreset.openai.alternateModels == ["gpt-6.2-sol"])
+    #expect(ProviderPreset.gemini.alternateModels == ["gemini-helium"])
     #expect(ProviderPreset.claude.ignoredDeltaFields == ["thinking_delta", "signature_delta"])
     #expect(!ProviderPreset.claude.requestsStreamUsage)
     #expect(
       ProviderPreset.claude.modelProfiles["claude-haiku-5-5"]?.recommendationOnly
+        == ModelProfile(
+          thinkingBody: ["output_config": .object(["effort": .string("medium")])],
+          maxOutputField: .maxTokens, systemRole: .system, thinkingHeadroom: 12288))
+    #expect(
+      ProviderPreset.claude.modelProfiles["claude-sonnet-5-6"]?.recommendationOnly
         == ModelProfile(
           thinkingBody: ["output_config": .object(["effort": .string("medium")])],
           maxOutputField: .maxTokens, systemRole: .system, thinkingHeadroom: 12288))
@@ -113,8 +122,10 @@ extension ModelProfileTests {
       (
         ProviderPreset.gemini, "gemini-3.5-flash-lite", "minimal", MaxOutputField.maxTokens,
         SystemRole.system
-      ), (.gemini, "gemini-3.8-flash", "low", .maxTokens, .system),
+      ), (.gemini, "gemini-helium", "low", .maxTokens, .system),
+      (.gemini, "gemini-3.8-flash", "low", .maxTokens, .system),
       (.openai, "gpt-6-luna", "none", .maxCompletionTokens, .developer),
+      (.openai, "gpt-6.2-sol", "medium", .maxCompletionTokens, .developer),
       (.openai, "gpt-6.1-sol", "low", .maxCompletionTokens, .developer),
     ] {
       #expect(
@@ -151,7 +162,9 @@ extension ModelProfileTests {
                 .object(["role": .string("developer"), "content": .string("System")])
               ]) + [.object(["role": .string("user"), "content": .string("Hello")])]))
       #expect(body["reasoning_effort"] == .string("low"))
-      #expect(body["max_tokens"] == .integer(12))
+      // A Messages model outside the table may think, and thinking counts toward the limit (#588).
+      #expect(
+        body["max_tokens"] == .integer(preset.wire == .anthropicMessages ? 12 + 12288 : 12))
     }
     #expect(
       JSONValue.merge(

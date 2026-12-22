@@ -61,11 +61,12 @@ enum RecordedError: Codable, Sendable, Equatable {
   case invalidRequest(status: Int, providerCode: String?)
   case rateLimit(retryAfter: RecordedDuration?)
   case server(status: Int)
-  case transport, aborted, emptyResponse, malformedResponse
+  case missingKey, transport, aborted, emptyResponse, malformedResponse
   case timeout(RecordedTimeout)
 
   init(_ error: LLMError) {
     switch error {
+    case .missingKey: self = .missingKey
     case .auth(let status): self = .auth(status: status)
     case .quota(let status): self = .quota(status: status)
     case .invalidRequest(let status, let code):
@@ -81,6 +82,7 @@ enum RecordedError: Codable, Sendable, Equatable {
   }
   var value: LLMError {
     switch self {
+    case .missingKey: .missingKey
     case .auth(let status): .auth(status: status)
     case .quota(let status): .quota(status: status)
     case .invalidRequest(let status, let code):

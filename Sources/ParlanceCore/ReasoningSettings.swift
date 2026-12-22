@@ -143,7 +143,11 @@ extension ResolvedProvider {
     profile?.reasoning?.effectiveThinking(reasoning).rawValue ?? "unspecified"
   }
   var thinkingHeadroom: Int {
-    guard reasoning.isSet else { return profile?.thinkingHeadroom ?? 0 }
-    return profile?.reasoning?.headroom(reasoning) ?? 0
+    guard let profile else {
+      // Current Claude models think unless told not to, and thinking counts toward `max_tokens`.
+      return preset.wire == .anthropicMessages ? HTTPProvider.Limits.unlistedThinkingHeadroom : 0
+    }
+    guard reasoning.isSet else { return profile.thinkingHeadroom }
+    return profile.reasoning?.headroom(reasoning) ?? 0
   }
 }

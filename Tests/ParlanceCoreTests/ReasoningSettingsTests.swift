@@ -74,17 +74,28 @@ private let reasoningCases: [ReasoningCase] = [
     preset: .gemini, model: "gemini-3.5-flash-lite", allowed: ["minimal", "low", "medium", "high"],
     onEffort: "minimal", offType: nil, defaultEffort: "minimal", defaultOff: false),
   .init(
+    preset: .gemini, model: "gemini-helium",
+    allowed: ["minimal", "low", "medium", "high", "xhigh"],
+    onEffort: "low", offType: nil, defaultEffort: "low", defaultOff: false),
+  .init(
     preset: .gemini, model: "gemini-3.8-flash", allowed: ["low", "medium", "high"], onEffort: "low",
     offType: nil, defaultEffort: "low", defaultOff: false),
   .init(
     preset: .openai, model: "gpt-6-luna", allowed: ["low", "medium", "high", "xhigh", "max"],
     onEffort: "medium", offType: "none", defaultEffort: nil, defaultOff: true),
   .init(
+    preset: .openai, model: "gpt-6.2-sol", allowed: ["low", "medium", "high", "xhigh", "max"],
+    onEffort: "medium", offType: nil, defaultEffort: "medium", defaultOff: false),
+  .init(
     preset: .openai, model: "gpt-6.1-sol", allowed: ["low", "medium", "high", "xhigh", "max"],
     onEffort: "low", offType: nil, defaultEffort: "low", defaultOff: false),
   .init(
     preset: .claude, model: "claude-haiku-5-5", allowed: ["low", "medium", "high", "xhigh", "max"],
     onEffort: "medium", offType: "disabled", defaultEffort: "medium", defaultOff: false),
+  .init(
+    preset: .claude, model: "claude-sonnet-5-6",
+    allowed: ["low", "medium", "high", "xhigh", "max"], onEffort: "medium", offType: nil,
+    defaultEffort: "medium", defaultOff: false),
   .init(
     preset: .claude, model: "claude-sonnet-5-5",
     allowed: ["low", "medium", "high", "xhigh", "max"], onEffort: "low", offType: "between_tools",
@@ -123,7 +134,9 @@ struct ReasoningSettingsTests {
     if effort == nil && thinking == nil {
       expected = row.body(
         row.thinkingBody(effort: row.defaultEffort, off: row.defaultOff),
-        headroom: row.model == "claude-haiku-5-5" ? 12288 : 0)
+        headroom: row.anthropic && !row.defaultOff ? 12288 : 0)
+      #expect(provider.effectiveThinking == (row.defaultOff ? "off" : "on"))
+      #expect(provider.effectiveEffort == row.defaultEffort ?? "none")
     } else {
       let off = thinking == "off"
       let effective = effort ?? row.onEffort
@@ -148,7 +161,7 @@ struct ReasoningSettingsTests {
     let expected = try encoder.encode(
       row.body(
         row.thinkingBody(effort: row.defaultEffort, off: row.defaultOff),
-        headroom: row.model == "claude-haiku-5-5" ? 12288 : 0))
+        headroom: row.anthropic && !row.defaultOff ? 12288 : 0))
     var provider = resolved(row.preset, model: row.model)
     #expect(try encoder.encode(provider.requestBody(for: sampleRequest)) == expected)
     provider.firstTextTimeout = .seconds(100)

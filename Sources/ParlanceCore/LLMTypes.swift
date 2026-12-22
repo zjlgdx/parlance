@@ -81,6 +81,7 @@ public enum KnownProviderCode: String, Sendable, Equatable, CaseIterable {
 }
 public enum LLMErrorCode: String, Sendable, Codable, CaseIterable {
   case auth, quota
+  case missingKey = "missing_key"
   case invalidRequest = "invalid_request"
   case rateLimit = "rate_limit"
   case server, transport, timeout, aborted
@@ -88,6 +89,8 @@ public enum LLMErrorCode: String, Sendable, Codable, CaseIterable {
   case malformedResponse = "malformed_response"
 }
 public enum LLMError: Error, Sendable, Equatable {
+  /// No key is stored for a provider that needs one; nothing was sent.
+  case missingKey
   case auth(status: Int?)
   case quota(status: Int)
   case invalidRequest(status: Int, providerCode: KnownProviderCode?)
@@ -100,6 +103,7 @@ public enum LLMError: Error, Sendable, Equatable {
   case malformedResponse
   public var code: LLMErrorCode {
     switch self {
+    case .missingKey: .missingKey
     case .auth: .auth
     case .quota: .quota
     case .invalidRequest: .invalidRequest
