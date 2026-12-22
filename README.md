@@ -38,7 +38,7 @@ Homebrew installs a prebuilt universal binary (Apple silicon and Intel). It requ
 - **macOS 14 or later**
 - **Command Line Tools**, which Homebrew's own installer sets up. Xcode is not needed.
 
-Without Homebrew, download the binary from the [release page](https://github.com/zjlgdx/parlance/releases/latest) with `curl`, check it, and put `pl` on your `PATH` (replace `VERSION`, for example `0.7.0`):
+Without Homebrew, download the binary from the [release page](https://github.com/zjlgdx/parlance/releases/latest) with `curl`, check it, and put `pl` on your `PATH` (replace `VERSION`, for example `0.7.1`):
 
 ```bash
 curl -fLO https://github.com/zjlgdx/parlance/releases/download/vVERSION/pl-VERSION-macos-universal.tar.gz &&
@@ -107,7 +107,7 @@ printf '%s\n' 'please split this function' | pl fix - --json  # from stdin, as J
 ```
 
 - `--tone agent` (the default) writes concise, imperative instructions for a coding agent; `--tone casual` writes everyday wording.
-- `--mode polish` (the default) rewrites the input; `--mode correct` fixes only spelling, grammar and wrong words in text already in the target language (other input is translated). In our evaluation it met the scoring bar only on `gemini-3.8-flash`.
+- `--mode polish` (the default) rewrites the input; `--mode correct` fixes only spelling, grammar and wrong words in text already in the target language (other input is translated). In our evaluation no model met the scoring bar for it reliably: it can miss mistakes or reword the input.
 - `--formality formal|informal` (or top-level `formality` in `config.toml`, default `formal`) applies only with `--tone casual`, for a target language that marks formality in its grammar (such as German, French, Spanish, Japanese or Korean), when the input is not already in the target language.
 
 ### Explain with `pl explain`

@@ -281,7 +281,7 @@ after_merge() {
       # sees a clean worktree and deletes them.
       drop_wt="git -c status.showUntrackedFiles=normal worktree remove \"$wt\" && $drop_branch"
       keep=$(git -C "$wt" -c core.quotePath=false ls-files --others --ignored --exclude-standard 2>/dev/null \
-        | LC_ALL=C grep -Ev '^build/gate/|(^|/)(\.build|\.swiftpm|DerivedData|__pycache__|xcuserdata)/|(^|/)\.DS_Store$|\.xcuserstate$|^\.claude/settings\.local\.json$' \
+        | LC_ALL=C grep -Ev '^build/(gate|xcode)/|(^|/)(\.build|\.swiftpm|DerivedData|__pycache__|xcuserdata)/|(^|/)\.DS_Store$|\.xcuserstate$|^\.claude/settings\.local\.json$' \
         | head -n 3 | LC_ALL=C tr '\n' ' ')
       if [ -n "$keep" ]; then
         bad "worktree $wt holds local evidence, run records or other ignored files that are not build output (${keep% } ...); left in place: move them out, then: $drop_wt"

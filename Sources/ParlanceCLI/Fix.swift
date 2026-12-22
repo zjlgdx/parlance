@@ -13,9 +13,8 @@ public struct Fix: AsyncParsableCommand {
       """
       Rewrite mode: polish, or correct to fix only spelling, grammar and wrong words \
       (input already in the target language; other input is translated). In our evaluation, \
-      which covered English as the target language only, \
-      correct met the scoring bar only on gemini-3.8-flash; other models often miss mistakes \
-      or reword the input.
+      which covered English as the target language only, no model met the scoring bar for \
+      correct reliably: it can miss mistakes or reword the input.
       """
   ) var mode: String?
   @Option(

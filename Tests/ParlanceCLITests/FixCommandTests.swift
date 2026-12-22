@@ -75,11 +75,11 @@ struct FixCommandTests {
     #expect(await missingValue.run(["fix", "--model"]) == 64)
     #expect(missingValue.error.contains("--model"))
     #expect(missingValue.error.contains("Usage: pl fix"))
-    // #275: the --mode help names where fix-only mode holds, from the per-model scoring.
+    // #275, #593: the --mode help says how far fix-only mode holds, from the per-model scoring.
     let help = Fix.helpMessage().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    #expect(help.contains("correct met the scoring bar only on gemini-3.8-flash"))
+    #expect(help.contains("no model met the scoring bar for correct reliably"))
     #expect(help.contains("covered English as the target language only"))
-    #expect(help.contains("other models often miss mistakes or reword the input"))
+    #expect(help.contains("it can miss mistakes or reword the input"))
     // #357: the --formality help names when the option takes effect.
     #expect(help.contains("--formality <formality>"))
     #expect(help.contains("Formality: formal or informal. Applies only with --tone casual"))
@@ -508,7 +508,7 @@ struct FixCommandTests {
 
   @Test func errorsMapToExitCodes() async {
     let cases: [(LLMError, Int32)] = [
-      (.auth(status: 401), 3), (.transport, 4), (.timeout(.firstToken), 4),
+      (.auth(status: 401), 3), (.missingKey, 3), (.transport, 4), (.timeout(.firstToken), 4),
       (.timeout(.idle), 4), (.timeout(.total), 4), (.quota(status: 402), 5),
       (.rateLimit(retryAfter: nil), 6), (.server(status: 503), 6),
       (.invalidRequest(status: 404, providerCode: .modelNotFound), 7),

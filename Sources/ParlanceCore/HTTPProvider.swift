@@ -10,6 +10,8 @@ import Foundation
 public struct HTTPProvider: LLMProvider {
   public enum Limits: Sendable {
     public static let defaultMaxTokens = 16384
+    /// Added to a request's limit for a Messages model without a profile (#588).
+    static let unlistedThinkingHeadroom = 12288
     // Sized for adaptive thinking (#89): thinking time counts toward this limit, so it leaves room
     // well beyond the first-text times measured in docs/notes/2026-10-11-prompt-eval-baseline.md.
     public static let firstToken: Duration = .seconds(30)
